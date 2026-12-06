@@ -63,7 +63,8 @@ private:
         bool held = false;           // the target holds: grains are shuffled instead of played in order
         int recent_[kRecent] = { -1, -1, -1 };
         uint32_t rng = 0x9E3779B9u;  // drives the shuffle
-        int Pick(const Sweep& s, float fr, int W);
+        long off = 0;                // source offset of the current grain from its mark (phase alignment)
+        int Pick(const Sweep& s, float fr, int W, int cylinders);
     };
     struct LayerState
     {
@@ -73,7 +74,7 @@ private:
         double idlePos = 0; float idleGain = 0;
         void Clear() { wa = Walker(); wd = Walker(); nextAt = 0; ng = 0; idlePos = 0; idleGain = 0; }
     };
-    void AddGrain(LayerState& L, const Sweep& s, int gi, long long start, double dlen, int F, float gain);
+    void AddGrain(LayerState& L, const Sweep& s, int gi, long off, long long start, double dlen, int F, float gain);
     void RenderGrains(LayerState& L, long long c0, int len, float* dst);
 
     std::shared_ptr<const Pack> pack_;

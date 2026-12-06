@@ -30,12 +30,12 @@ void Synth::Reset()
 // grains within W of the target, among the few whose start looks most like the natural successor of the grain
 // just played, and never one of the last few played. Engine cycles of one speed are alike, so the shuffle
 // sounds like a steady engine without the period of a loop.
-static double StartMatch(const Sweep& s, int j, int nat)
+static double StartMatch(const Sweep& s, int j, long shift, long ref, int step = 2)
 {
     long L = (long)(s.mark[j + 1] - s.mark[j]) / 3; double num = 0, e1 = 0, e2 = 0;
-    for (long k = -L / 2; k < L; k += 2)
+    for (long k = -L / 2; k < L; k += step)
     {
-        long a = (long)s.mark[j] + k, c = (long)s.mark[nat] + k;
+        long a = (long)s.mark[j] + shift + k, c = ref + k;
         if (a < 0 || c < 0 || a >= (long)s.x.size() || c >= (long)s.x.size()) continue;
         float xa = s.At(a), xc = s.At(c);
         num += xa * xc; e1 += xa * xa; e2 += xc * xc;
@@ -43,18 +43,18 @@ static double StartMatch(const Sweep& s, int j, int nat)
     return num / (std::sqrt(e1 * e2) + 1e-12);
 }
 
-int Synth::Walker::Pick(const Sweep& s, float fr, int W)
+int Synth::Walker::Pick(const Sweep& s, float fr, int W, int cylinders)
 {
     const int N = (int)s.key.size(), last = N - 2; // last playable grain (grain i needs mark i+1)
     int b = 0; float bd = 1e30f;
     for (int i = 0; i < N; ++i) { float d = std::fabs(s.key[i] - fr); if (d < bd) { bd = d; b = i; } }
     b = std::min(b, last);
     if (idx > last) idx = last;
-    if (idx < 0) { idx = b; held = false; }
+    if (idx < 0) { idx = b; held = false; off = 0; }
     else
     {
         const int d = b - (idx + 1);
-        if (d > 2 * W + 1 || d < -3 * W) { idx = b; held = false; }
+        if (d > 2 * W + 1 || d < -3 * W) { idx = b; held = false; off = 0; }
         else if (d > W) { idx += 2; held = false; } // behind: catch up by skipping
         else
         {
@@ -64,13 +64,14 @@ int Synth::Walker::Pick(const Sweep& s, float fr, int W)
             {
                 // rank the grains within W of the target by how well their start matches the natural successor
                 const int nat = std::min(last, idx + 1), lo = std::max(0, b - W), hi = std::min(last, b + W);
+                const long ref = (long)s.mark[nat] + off; // where playback would continue by itself
                 int cand[kMaxCand]; double ccs[kMaxCand]; int nc = 0;
                 for (int j = lo; j <= hi && nc < kMaxCand; ++j)
                 {
                     bool recent = false;
                     for (int r = 0; r < kRecent; ++r) recent |= recent_[r] == j;
                     if (recent) continue;
-                    double cc = StartMatch(s, j, nat);
+                    double cc = StartMatch(s, j, 0, ref);
                     int k = nc++;
                     while (k > 0 && ccs[k - 1] < cc) { cand[k] = cand[k - 1]; ccs[k] = ccs[k - 1]; --k; }
                     cand[k] = j; ccs[k] = cc;
@@ -81,6 +82,24 @@ int Synth::Walker::Pick(const Sweep& s, float fr, int W)
                     idx = cand[(rng >> 8) % (uint32_t)std::min(nc, kTop)];
                 }
                 else idx = b;
+                idx = std::max(0, std::min(last, idx));
+                // the grain grid is not locked to the firing phase, so slide the drawn grain by up to half a
+                // firing period to where it lines up with the natural successor: the crossfade then joins
+                // like with like instead of cancelling
+                const long half = (long)(s.mark[idx + 1] - s.mark[idx]) / (2 * std::max(1, cylinders));
+                long bestShift = 0; double bc = -1e30;
+                for (long sh = -half; sh <= half; sh += 4) // coarse search, then refine around the best
+                {
+                    double cc = StartMatch(s, idx, sh, ref, 6);
+                    if (cc > bc) { bc = cc; bestShift = sh; }
+                }
+                const long mid = bestShift;
+                for (long sh = mid - 3; sh <= mid + 3; ++sh)
+                {
+                    double cc = StartMatch(s, idx, sh, ref, 6);
+                    if (cc > bc) { bc = cc; bestShift = sh; }
+                }
+                off = bestShift;
             }
         }
     }
@@ -90,7 +109,7 @@ int Synth::Walker::Pick(const Sweep& s, float fr, int W)
     return idx;
 }
 
-void Synth::AddGrain(LayerState& L, const Sweep& s, int gi, long long start, double dlen, int F, float gain)
+void Synth::AddGrain(LayerState& L, const Sweep& s, int gi, long off, long long start, double dlen, int F, float gain)
 {
     if (L.ng >= kMaxGrains) return;
     double srcLen = (double)s.mark[gi + 1] - (double)s.mark[gi];
@@ -98,7 +117,7 @@ void Synth::AddGrain(LayerState& L, const Sweep& s, int gi, long long start, dou
     g.s = &s; g.start = start; g.n = (long)dlen + F; g.F = F; g.gain = gain;
     // source samples per output sample: the grain's srcLen source samples are spread over dlen output samples
     g.ratio = srcLen / dlen;
-    g.srcBase = (double)s.mark[gi] - (F / 2) * g.ratio;
+    g.srcBase = (double)s.mark[gi] + off - (F / 2) * g.ratio;
 }
 
 void Synth::RenderGrains(LayerState& L, long long c0, int len, float* dst)
@@ -183,15 +202,15 @@ void Synth::Process(float* out, int frames, int channels, const Params& p)
             {
                 if (L.nextAt - 0.75 * xf * est - 2 >= (double)t1) break; // cheap check before picking
                 Walker wa = L.wa, wd = L.wd;
-                const int ga = wa.Pick(Ly.acc, fr, Wl), gd = wd.Pick(Ly.dec, fr, Wl);
+                const int ga = wa.Pick(Ly.acc, fr, Wl, (int)pk->cylinders), gd = wd.Pick(Ly.dec, fr, Wl, (int)pk->cylinders);
                 double dlen = ((double)Ly.acc.mark[ga + 1] - (double)Ly.acc.mark[ga]) * Ly.acc.key[ga] / fr * outSR / packSR;
                 if (dlen < 16) dlen = est;
                 const int F = std::max(8, (int)(xf * dlen));
                 const long long start = (long long)L.nextAt - F / 2;
                 if (start >= t1) break;
                 L.wa = wa; L.wd = wd;
-                if (gOn > 1e-4f) AddGrain(L, Ly.acc, ga, start, dlen, F, gOn * (p.grainNormalize ? Ly.acc.gain[ga] : Ly.acc.flatGain));
-                if (gOff > 1e-4f) AddGrain(L, Ly.dec, gd, start, dlen, F, gOff * (p.grainNormalize ? Ly.dec.gain[gd] : Ly.dec.flatGain));
+                if (gOn > 1e-4f) AddGrain(L, Ly.acc, ga, wa.off, start, dlen, F, gOn * (p.grainNormalize ? Ly.acc.gain[ga] : Ly.acc.flatGain));
+                if (gOff > 1e-4f) AddGrain(L, Ly.dec, gd, wd.off, start, dlen, F, gOff * (p.grainNormalize ? Ly.dec.gain[gd] : Ly.dec.flatGain));
                 L.nextAt += dlen;
             }
             RenderGrains(L, t0, len, dst);

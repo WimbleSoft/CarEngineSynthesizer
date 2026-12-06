@@ -24,7 +24,7 @@ At run time the synthesiser works like this:
 - **Grain choice.**
   - While the RPM moves along the recording, the recording plays in order.
   - Small drift is corrected by skipping one grain, and a large jump goes straight to the target.
-  - While the RPM holds, the grains are shuffled: each one is drawn at random from the grains within at least 0.2 s of the target, among the four whose start best matches the grain just played, and never one of the last three. Engine cycles at one speed are alike, so this sounds steady without the period of a loop.
+  - While the RPM holds, the grains are shuffled: each one is drawn at random from the grains within at least 0.2 s of the target, among the four whose start best matches the grain just played, and never one of the last three. Each drawn grain is slid by up to half a firing period to line up with the grain it follows, so the crossfade joins like with like. Engine cycles at one speed are alike, so this sounds steady without the period of a loop.
 - **Load.** Load drives the crossfade between the off-load and on-load sweeps, with equal power over a narrow band, 0.08–0.25 by default. Above that band only the on-load sweep plays, and partial load sounds like a quieter on-load. Two sweeps at full level together comb-filter.
 - **Idle.** Near idle, the idle loop takes over, pitched to the RPM.
 - **Level.** Every grain is level-normalised, and the level rises with RPM.
@@ -130,7 +130,7 @@ build\cesfmod.exe build\fmod_carengine.dll pack.ces out.wav
 
 Any parameter can be set on the `cesrender` command line, for example `crossfade=0.3 loopWindow=8 blendEnd=0.4`. Use `solo=engine` or `solo=exhaust` to hear one layer.
 
-On a 6-cylinder test set the A/B mean third-octave band difference is 0.57 dB. Rendering is about 240× real time per instance on one core.
+On a 6-cylinder test set the A/B mean third-octave band difference is 0.57 dB. Rendering is about 80× real time per instance on one core while the RPM holds, and faster while it moves.
 
 ## License
 
