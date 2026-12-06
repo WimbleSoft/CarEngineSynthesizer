@@ -254,7 +254,7 @@ extern "C" F_EXPORT FMOD_DSP_DESCRIPTION* F_CALL FMODGetDSPDescription()
     FMOD_DSP_DECLARE_PARAMDESC_FLOAT(loadMs, "Load Smoothing", "Time constant of the load follower.", "ms", 0, 2000, 150);
     FMOD_DSP_DECLARE_PARAMDESC_FLOAT(rpmMs, "RPM Smoothing", "Time constant of the RPM follower.", "ms", 0, 1000, 30);
     FMOD_DSP_DECLARE_PARAMDESC_FLOAT(xfade, "Crossfade", "Grain crossfade as a fraction of a grain. Wider is smoother but echoes.", "", 0.05f, 0.5f, 0.25f);
-    FMOD_DSP_DECLARE_PARAMDESC_INT(window, "Loop Window", "Grains the player may drift before it skips ahead or loops back while the RPM holds.", "grains", 1, 16, 4, false);
+    FMOD_DSP_DECLARE_PARAMDESC_INT(window, "Loop Window", "Grains the player may drift before it skips ahead or loops back while the RPM holds.", "grains", 1, 16, 2, false);
     FMOD_DSP_DECLARE_PARAMDESC_FLOAT(rangeDb, "RPM Level Range", "Level rise from idle to the top of the sweeps.", "dB", 0, 30, 10);
     FMOD_DSP_DECLARE_PARAMDESC_FLOAT(idleStart, "Idle Fade Start", "RPM above the pack's idle RPM where the idle loop starts fading out.", "rpm", -500, 3000, 100);
     FMOD_DSP_DECLARE_PARAMDESC_FLOAT(idleWidth, "Idle Fade Width", "RPM range over which the idle loop fades out.", "rpm", 50, 4000, 400);

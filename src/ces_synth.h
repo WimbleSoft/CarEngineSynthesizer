@@ -26,7 +26,7 @@ struct Params
     float loadSmoothMs = 150;
     float rpmSmoothMs = 30;
     float crossfade = 0.25f;      // grain crossfade, fraction of a grain
-    int loopWindow = 4;           // grains; how far the player may drift before it skips or loops back
+    int loopWindow = 2;           // grains; how far the player may drift before it skips or loops back
     float rpmLevelRangeDb = 10;   // level rises by this much from idle to the top of the sweeps
     float idleFadeStart = 100;    // rpm above the pack's idle rpm where the idle loop starts fading out
     float idleFadeWidth = 400;    // rpm over which it fades out

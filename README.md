@@ -93,7 +93,7 @@ The plugin uses the bank's copy of the engine pack. Instances that use the same 
 | Load Smoothing | 0–2000 ms | 150 | Load follower time constant |
 | RPM Smoothing | 0–1000 ms | 30 | RPM follower time constant |
 | Crossfade | 0.05–0.5 | 0.25 | Grain crossfade, as a fraction of a grain |
-| Loop Window | 1–16 | 4 | How many grains playback may drift before it skips or loops back |
+| Loop Window | 1–16 | 2 | How many grains playback may drift before it skips or loops back |
 | RPM Level Range | 0–30 dB | 10 | Level rise from idle to the top of the sweeps |
 | Idle Fade Start / Width | rpm | 100 / 400 | Where above the pack's idle RPM the idle loop fades out, and over what range |
 | Idle Level | −40–12 dB | 0 | Idle loop level |
