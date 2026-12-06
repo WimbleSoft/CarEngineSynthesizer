@@ -381,7 +381,8 @@ bool BuildPack(const PackSources& src0, int cylinders, const std::string& name, 
     // the range is everything either recording covers: all of the on-load and all of the off-load sweep plays
     out.fLo = std::min(E.acc.key.front(), E.dec.key.back());
     out.fHi = std::max(E.acc.key.back(), E.dec.key.front());
-    out.fIdle = out.fLo;
+    // without an idle recording, idle is the lowest speed both sweeps reach, so that both have grains for it
+    out.fIdle = std::max(E.acc.key.front(), E.dec.key.back());
     {
         // the two sweeps should meet at both ends; an octave apart means one pitch track locked to a harmonic
         const float top = E.acc.key.back() / E.dec.key.front(), low = E.acc.key.front() / E.dec.key.back();

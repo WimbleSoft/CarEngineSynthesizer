@@ -15,7 +15,9 @@ static float Clamp01(float v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
 // quiet ends of a recording (a fading idle, a lead-in) are mostly noise and rumble, and raising them to the
 // level of the rest makes them hiss.
 static const int kNearPool = 3;         // grains either side of the target that the shuffle always may use
-static const float kPoolSpread = 0.04f; // further grains only if recorded within 4 % of the wanted speed
+static const float kPoolSpread = 0.04f; // further grains only if recorded within 4 % of the target grain's speed
+static const int kMinCand = 10;          // ... widened, up to kMaxPoolSpread, until this many grains qualify
+static const float kMaxPoolSpread = 0.2f;
 static const float kMaxNormGain = 2.0f;  // 6 dB
 // A quiet off-load sweep is raised by at most this much more than the on-load sweep.
 static const float kMaxSweepGain = 4.0f; // 12 dB
@@ -105,15 +107,26 @@ int Synth::Walker::Pick(const Sweep& s, float fr, int W, int pool, int cylinders
             if (lo < 0) { hi -= lo; lo = 0; }
             if (hi > last) { lo -= hi - last; hi = last; }
             lo = std::max(0, lo);
+            // where the recording sweeps fast, grains a few places apart differ in speed and so in timbre:
+            // beyond the nearest few, keep to grains recorded within kPoolSpread of the target grain's speed.
+            // Too few grains make an audible loop, so the spread is widened until kMinCand qualify
+            // (the ends of a sweep, where an idle has to come out of a few cycles)
+            float spread = kPoolSpread; int have = 0;
+            for (;;)
+            {
+                have = 0;
+                for (int j = lo; j <= hi; ++j) have += std::abs(j - b) <= kNearPool || std::fabs(s.key[j] / s.key[b] - 1.0f) <= spread;
+                if (have >= kMinCand || spread >= kMaxPoolSpread) break;
+                spread = std::min(kMaxPoolSpread, spread * 1.5f);
+            }
+            const int nRecent = std::min((int)kRecent, have / 2); // few grains: allow repeats sooner, not a fixed order
             int cand[kMaxCand]; double ccs[kMaxCand]; int nc = 0;
             for (int j = lo; j <= hi && nc < kMaxCand; ++j)
             {
                 bool recent = false;
-                for (int r = 0; r < kRecent; ++r) recent |= recent_[r] == j;
+                for (int r = 0; r < nRecent; ++r) recent |= recent_[r] == j;
                 if (recent) continue;
-                // where the recording sweeps fast, grains a few places apart differ in speed and so in timbre:
-                // beyond the nearest few, keep to grains recorded within kPoolSpread of the wanted speed
-                if (std::abs(j - b) > kNearPool && std::fabs(s.key[j] / fr - 1.0f) > kPoolSpread) continue;
+                if (std::abs(j - b) > kNearPool && std::fabs(s.key[j] / s.key[b] - 1.0f) > spread) continue;
                 double cc = StartMatch(s, j, 0, ref);
                 int k = nc++;
                 while (k > 0 && ccs[k - 1] < cc) { cand[k] = cand[k - 1]; ccs[k] = ccs[k - 1]; --k; }
