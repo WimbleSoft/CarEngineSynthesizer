@@ -1,0 +1,195 @@
+#include "ces_synth.h"
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+
+namespace ces
+{
+static const float kPi = 3.14159265f;
+static float DbToGain(float db) { return db <= -80.0f ? 0.0f : std::pow(10.0f, db / 20.0f); }
+static float Clamp01(float v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
+
+void Synth::SetPack(std::shared_ptr<const Pack> pack)
+{
+    pack_ = std::move(pack);
+    Reset();
+}
+
+void Synth::Reset()
+{
+    clock_ = 0;
+    primed_ = false;
+    for (LayerState& L : ls_) L.Clear();
+}
+
+// Picks the next grain of a sweep for firing frequency fr. Plays the recording in order while the target
+// moves with it; small drift is corrected by skipping one grain, large drift by a jump; a held target
+// loops back over the last 2W+1 grains to the grain whose start looks most like the natural successor.
+int Synth::Walker::Pick(const Sweep& s, float fr, int W)
+{
+    const int N = (int)s.key.size(), last = N - 2; // last playable grain (grain i needs mark i+1)
+    int b = 0; float bd = 1e30f;
+    for (int i = 0; i < N; ++i) { float d = std::fabs(s.key[i] - fr); if (d < bd) { bd = d; b = i; } }
+    if (idx < 0) idx = b;
+    else
+    {
+        int d = b - (idx + 1);
+        if (d > W || d < -3 * W) idx = b;
+        else if (d >= 2) idx += 2;
+        else if (d < -W)
+        {
+            int nat = std::min(last, idx + 1), best = b - W; double bc = -1e30;
+            for (int j = std::max(0, b - 2 * W); j <= b && j < nat; ++j)
+            {
+                long L = (long)(s.mark[j + 1] - s.mark[j]) / 3; double num = 0, e1 = 0, e2 = 0;
+                for (long k = -L / 2; k < L; k += 2)
+                {
+                    long a = (long)s.mark[j] + k, c = (long)s.mark[nat] + k;
+                    if (a < 0 || c < 0 || a >= (long)s.x.size() || c >= (long)s.x.size()) continue;
+                    float xa = s.At(a), xc = s.At(c);
+                    num += xa * xc; e1 += xa * xa; e2 += xc * xc;
+                }
+                double cc = num / (std::sqrt(e1 * e2) + 1e-12);
+                if (cc > bc) { bc = cc; best = j; }
+            }
+            idx = best;
+        }
+        else idx += 1;
+    }
+    return std::max(0, std::min(last, idx));
+}
+
+void Synth::AddGrain(LayerState& L, const Sweep& s, int gi, long long start, double dlen, int F, float gain)
+{
+    if (L.ng >= kMaxGrains) return;
+    double srcLen = (double)s.mark[gi + 1] - (double)s.mark[gi];
+    Grain& g = L.g[L.ng++];
+    g.s = &s; g.start = start; g.n = (long)dlen + F; g.F = F; g.gain = gain;
+    // source samples per output sample: the grain's srcLen source samples are spread over dlen output samples
+    g.ratio = srcLen / dlen;
+    g.srcBase = (double)s.mark[gi] - (F / 2) * g.ratio;
+}
+
+void Synth::RenderGrains(LayerState& L, long long c0, int len, float* dst)
+{
+    for (int gi = 0; gi < L.ng;)
+    {
+        Grain& g = L.g[gi];
+        const Sweep& s = *g.s;
+        const long size = (long)s.x.size();
+        long kFrom = (long)std::max<long long>(0, c0 - g.start), kTo = (long)std::min<long long>(g.n, c0 + len - g.start);
+        for (long k = kFrom; k < kTo; ++k)
+        {
+            float w = 1;
+            if (k < g.F) w = 0.5f - 0.5f * std::cos(kPi * k / g.F);
+            else if (k > g.n - g.F) w = 0.5f - 0.5f * std::cos(kPi * (g.n - k) / g.F);
+            double sp = g.srcBase + k * g.ratio;
+            long i0 = (long)std::floor(sp); float fr = (float)(sp - i0);
+            if (i0 < 1 || i0 + 2 >= size) continue;
+            // 4-point Catmull-Rom interpolation
+            float xm = s.At(i0 - 1), x0 = s.At(i0), x1 = s.At(i0 + 1), x2 = s.At(i0 + 2);
+            float a1 = 0.5f * (x1 - xm), a2 = xm - 2.5f * x0 + 2 * x1 - 0.5f * x2, a3 = 0.5f * (x2 - xm) + 1.5f * (x0 - x1);
+            dst[g.start + k - c0] += g.gain * w * (((a3 * fr + a2) * fr + a1) * fr + x0);
+        }
+        if (g.start + g.n <= c0 + len) L.g[gi] = L.g[--L.ng]; // finished
+        else ++gi;
+    }
+}
+
+void Synth::Process(float* out, int frames, int channels, const Params& p)
+{
+    std::memset(out, 0, sizeof(float) * (size_t)frames * (size_t)channels);
+    const Pack* pk = pack_.get();
+    if (!pk || frames <= 0 || channels <= 0) { clock_ += frames > 0 ? frames : 0; return; }
+    const double outSR = outRate_, packSR = pk->sampleRate;
+    const float idleRpm = pk->IdleRpm(), pitch = std::pow(2.0f, p.pitchCents / 1200.0f);
+    const int W = std::max(1, p.loopWindow);
+    const float xf = std::max(0.02f, std::min(0.5f, p.crossfade));
+    const float bal = std::max(-1.0f, std::min(1.0f, p.balance)), width = Clamp01(p.width);
+    const float layerGain[2] = { std::min(1.0f, 1 - bal), std::min(1.0f, 1 + bal) };
+    const float panL[2] = { 0.5f * (1 + width), 0.5f * (1 - width) };
+    if (!primed_) { smRpm_ = p.rpm; smLoad_ = p.load; master_ = DbToGain(p.volumeDb); primed_ = true; }
+
+    float buf[2][kChunk];
+    for (int c0 = 0; c0 < frames; c0 += kChunk)
+    {
+        const int len = std::min(kChunk, frames - c0);
+        const double dt = len / outSR;
+        smRpm_ += (p.rpm - smRpm_) * (p.rpmSmoothMs > 0 ? (float)(1.0 - std::exp(-dt / (p.rpmSmoothMs * 0.001))) : 1.0f);
+        smLoad_ += (p.load - smLoad_) * (p.loadSmoothMs > 0 ? (float)(1.0 - std::exp(-dt / (p.loadSmoothMs * 0.001))) : 1.0f);
+        const float rpm = smRpm_, load = Clamp01(smLoad_);
+        const float fr = std::max(1.0f, pk->RpmToFiring(rpm) * pitch);
+        // level: rises over the sweep range; idle loop takes over near idle
+        const float u = Clamp01((fr - pk->fIdle) / std::max(1e-3f, pk->fHi - pk->fIdle));
+        const float lvl = DbToGain(-p.rpmLevelRangeDb * (1 - u));
+        const float gIdle = 0.5f + 0.5f * std::cos(kPi * Clamp01((rpm - idleRpm - p.idleFadeStart) / std::max(1.0f, p.idleFadeWidth)));
+        // load: one sweep in steady state (two sweeps at once comb-filter), equal-power crossfade in between
+        const float x = Clamp01((load - p.blendStart) / std::max(1e-3f, p.blendEnd - p.blendStart));
+        const float part = p.partialLevel + (1 - p.partialLevel) * Clamp01(load / std::max(1e-3f, p.fullLoadAt));
+        const float gOn0 = std::sin(x * 0.5f * kPi) * lvl * part;
+        const float gOff0 = std::cos(x * 0.5f * kPi) * lvl * DbToGain(p.offLoadDb);
+        const long long t0 = clock_ + c0, t1 = t0 + len;
+        const double est = pk->cylinders * outSR / fr; // nominal grain length in output samples
+
+        for (int li = 0; li < 2; ++li)
+        {
+            float* dst = buf[li];
+            std::memset(dst, 0, sizeof(float) * len);
+            const Layer& Ly = pk->layer[li];
+            LayerState& L = ls_[li];
+            if (!Ly.Valid() || layerGain[li] <= 0) { L.ng = 0; continue; }
+            // the sweeps give way to the idle loop near idle (only when the layer has one)
+            const float duck = Ly.idle.empty() ? 1.0f : 1 - gIdle, gOn = gOn0 * duck, gOff = gOff0 * duck;
+            if (L.nextAt < (double)t0 - 4 * est) L.nextAt = (double)t0; // fell behind (e.g. after a pause)
+            for (int guard = 0; guard < 16; ++guard)
+            {
+                if (L.nextAt - 0.75 * xf * est - 2 >= (double)t1) break; // cheap check before picking
+                Walker wa = L.wa, wd = L.wd;
+                const int ga = wa.Pick(Ly.acc, fr, W), gd = wd.Pick(Ly.dec, fr, W);
+                double dlen = ((double)Ly.acc.mark[ga + 1] - (double)Ly.acc.mark[ga]) * Ly.acc.key[ga] / fr * outSR / packSR;
+                if (dlen < 16) dlen = est;
+                const int F = std::max(8, (int)(xf * dlen));
+                const long long start = (long long)L.nextAt - F / 2;
+                if (start >= t1) break;
+                L.wa = wa; L.wd = wd;
+                if (gOn > 1e-4f) AddGrain(L, Ly.acc, ga, start, dlen, F, gOn * (p.grainNormalize ? Ly.acc.gain[ga] : Ly.acc.flatGain));
+                if (gOff > 1e-4f) AddGrain(L, Ly.dec, gd, start, dlen, F, gOff * (p.grainNormalize ? Ly.dec.gain[gd] : Ly.dec.flatGain));
+                L.nextAt += dlen;
+            }
+            RenderGrains(L, t0, len, dst);
+            // idle loop, pitched to the current firing frequency, gain ramped across the chunk
+            if (!Ly.idle.empty())
+            {
+                const float target = gIdle * lvl * DbToGain(p.idleLevelDb);
+                const double rate = fr / pk->fIdle * packSR / outSR;
+                const size_t N = Ly.idle.size();
+                float g = L.idleGain; const float dg = (target - g) / len;
+                if (target > 1e-5f || g > 1e-5f)
+                    for (int k = 0; k < len; ++k)
+                    {
+                        g += dg;
+                        size_t i0 = (size_t)L.idlePos; float f = (float)(L.idlePos - i0);
+                        float v = Ly.idle[i0 % N] * (1 - f) + Ly.idle[(i0 + 1) % N] * f;
+                        dst[k] += g * v * (1.0f / 32768.0f);
+                        L.idlePos += rate; if (L.idlePos >= N) L.idlePos -= N;
+                    }
+                else { L.idlePos += rate * len; L.idlePos = std::fmod(L.idlePos, (double)N); }
+                L.idleGain = target;
+            }
+        }
+        // mix: engine left of centre, exhaust right, master volume ramped
+        const float mTarget = DbToGain(p.volumeDb), dm = (mTarget - master_) / len;
+        float m = master_;
+        for (int k = 0; k < len; ++k)
+        {
+            m += dm;
+            const float e = buf[0][k] * layerGain[0] * m, h = buf[1][k] * layerGain[1] * m;
+            float* o = out + (size_t)(c0 + k) * channels;
+            if (channels == 1) o[0] = 0.5f * (e + h);
+            else { o[0] = panL[0] * e + panL[1] * h; o[1] = (1 - panL[0]) * e + (1 - panL[1]) * h; }
+        }
+        master_ = mTarget;
+    }
+    clock_ += frames;
+}
+} // namespace ces

@@ -1,0 +1,136 @@
+# CarEngineSynthesizer
+
+A granular car engine for FMOD, driven by **RPM** and **Load**. It is built from six recordings of one engine: an on-load sweep, an off-load sweep and an idle, each for the engine and for the exhaust. This is the same kind of material racing and open-world games record in motion.
+
+It has three parts:
+
+- **`cespack`** analyses the recordings offline and writes one engine pack (`.ces`).
+- **`fmod_carengine.dll`** is an FMOD DSP generator plugin. It plays an engine pack.
+- **`cesrender`** and **`cesfmod`** are offline renderers for listening tests and A/B checks.
+
+## How it works
+
+The analysis does three things:
+
+1. It tracks the firing frequency of each sweep, starting at the clean low-rpm end and following the pitch frame by frame within ±12 %. The track is median filtered and made monotone.
+2. It cuts the sweep into grains of one full engine cycle, that is, as many firing periods as the engine has cylinders. The grain marks come from integrating that curve.
+3. It works out each grain's native firing frequency from its own length.
+
+Engine and exhaust recordings of the same take share one grain grid, which is tracked on their mix, so the two layers stay locked to each other as they were recorded. The idle recording becomes a seamless loop, and its firing frequency is measured.
+
+At run time the synthesiser works like this:
+
+- **Grain playback.** Each grain is the consecutive source slice between two marks, stretched to the current firing period. It plays with 4-point interpolation, and neighbouring grains overlap only in a short raised-cosine crossfade, 25 % by default. Wider overlaps sound like an echo.
+- **Grain choice.**
+  - While the RPM moves along the recording, the recording plays in order.
+  - Small drift is corrected by skipping one grain, and a large jump goes straight to the target.
+  - While the RPM holds, a small forward loop runs over the last grains. It loops back to the grain whose start best matches the natural successor.
+- **Load.** Load drives the crossfade between the off-load and on-load sweeps, with equal power over a narrow band, 0.08–0.25 by default. Above that band only the on-load sweep plays, and partial load sounds like a quieter on-load. Two sweeps at full level together comb-filter.
+- **Idle.** Near idle, the idle loop takes over, pitched to the RPM.
+- **Level.** Every grain is level-normalised, and the level rises with RPM.
+
+RPM is the real engine speed, and the firing frequency is RPM × cylinders / 120. `cespack` prints the RPM range the recordings cover. If the car revs beyond that range, the top grains are pitched up, so map the game's RPM with an automation curve if that sounds wrong.
+
+## Build (Windows, MSVC)
+
+You need Visual Studio with the C++ tools and the FMOD Engine API, from the "FMOD Studio API Windows" installer.
+
+```
+build.bat
+```
+
+`FMOD_API` points at the API's `api` folder. It defaults to `C:\Program Files (x86)\FMOD SoundSystem\FMOD Studio API Windows\api`. The build writes to `build\`.
+
+## Make an engine pack
+
+Put the recordings in one folder with these names:
+
+| File | Content |
+|---|---|
+| `ENGINE_ACCEL.wav` | Engine, on-load sweep from idle to the top |
+| `ENGINE_DECEL.wav` | Engine, off-load sweep from the top down to idle |
+| `ENGINE_IDLE.wav` | Engine, steady idle, a few seconds |
+| `EXHAUST_ACCEL.wav` | Exhaust, same take as the engine (optional) |
+| `EXHAUST_DECEL.wav` | Exhaust, same take as the engine (optional) |
+| `EXHAUST_IDLE.wav` | Exhaust, same take as the engine (optional) |
+
+Any sample rate works. The WAVs can be 16, 24 or 32-bit PCM or 32-bit float, mono or stereo; stereo is mixed down. Then run:
+
+```
+build\cespack.exe <folder> <cylinders> <out.ces> [name]
+```
+
+## Use in FMOD Studio
+
+1. Copy `build\fmod_carengine.dll` and `plugin\wimblesoft_carengine.plugin.js` into a Studio plug-ins folder. That is either the project's `Plugins` folder, or a folder set in *Preferences > Plug-ins*. Restart Studio.
+2. In an event, add a plug-in instrument, **Wimblesoft CarEngine**, and drop the `.ces` file on **Engine Data**.
+3. Automate **RPM** and **Load** from event parameters.
+
+**Building banks.** In our tests the command-line `fmodstudiocl -build` refused every plug-in instrument, FMOD's own plug-ins included. Build banks that use this plugin from the Studio GUI.
+
+## Use at run time (game, Unreal)
+
+The game loads `fmod_carengine.dll` like any FMOD plugin. In the FMOD for Unreal integration:
+
+1. Put the DLL in `Plugins/FMODStudio/Binaries/Win64`.
+2. Add `fmod_carengine` to *Project Settings > FMOD Studio > Plugin Files*.
+
+The plugin uses the bank's copy of the engine pack. Instances that use the same pack share one decoded copy.
+
+## Parameters
+
+| Name | Range | Default | Meaning |
+|---|---|---|---|
+| RPM | 0–12000 | 800 | Engine speed |
+| Load | 0–1 | 0 | 0 is closed throttle (off-load sweep), 1 is full load (on-load sweep) |
+| Volume | −80–10 dB | 0 | Output level |
+| Balance | −1–1 | 0 | −1 is engine only, +1 is exhaust only |
+| Width | 0–1 | 0.2 | Engine panned left and exhaust right |
+| Blend Start / Blend End | 0–1 | 0.08 / 0.25 | Load band of the off-load to on-load crossfade |
+| Partial Level | 0–1 | 0.6 | On-load level at Blend End, relative to full load |
+| Full Load At | 0.05–1 | 0.6 | Load where the on-load sweep reaches full level |
+| Off-Load Level | −40–6 dB | −6 | Off-load sweep level |
+| Load Smoothing | 0–2000 ms | 150 | Load follower time constant |
+| RPM Smoothing | 0–1000 ms | 30 | RPM follower time constant |
+| Crossfade | 0.05–0.5 | 0.25 | Grain crossfade, as a fraction of a grain |
+| Loop Window | 1–16 | 4 | How many grains playback may drift before it skips or loops back |
+| RPM Level Range | 0–30 dB | 10 | Level rise from idle to the top of the sweeps |
+| Idle Fade Start / Width | rpm | 100 / 400 | Where above the pack's idle RPM the idle loop fades out, and over what range |
+| Idle Level | −40–12 dB | 0 | Idle loop level |
+| Pitch | ±1200 cents | 0 | Pitch offset |
+| Grain Normalize | on/off | on | Level-normalise every grain |
+| Engine Data | `.ces` | | Engine pack |
+
+## Offline checks
+
+Render the 24 s drive scenario:
+
+```
+build\cesrender.exe pack.ces out.wav scenario
+```
+
+Render the A/B check: the original on-load sweep, then the synthesiser driven by its pitch curve.
+
+```
+build\cesrender.exe pack.ces ab.wav ab
+```
+
+Compare the two halves with `tools\abfft.py`:
+
+```
+python tools\abfft.py ab.wav <original length in samples>
+```
+
+Render through FMOD with the plugin:
+
+```
+build\cesfmod.exe build\fmod_carengine.dll pack.ces out.wav
+```
+
+Any parameter can be set on the `cesrender` command line, for example `crossfade=0.3 loopWindow=8 blendEnd=0.4`. Use `solo=engine` or `solo=exhaust` to hear one layer.
+
+On a 6-cylinder test set the A/B mean third-octave band difference is 0.57 dB. Rendering is about 240× real time per instance on one core.
+
+## License
+
+MIT, see `LICENSE`. Recordings are not part of this repository.

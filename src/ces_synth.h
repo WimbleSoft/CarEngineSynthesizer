@@ -1,0 +1,79 @@
+// Real-time granular engine synthesiser. FMOD independent: the plugin and the offline renderer both use it.
+//
+// Per layer (engine, exhaust) it plays one-engine-cycle grains of the on-load and off-load sweeps, each grain
+// stretched to the current firing period, neighbours overlapping only in a short raised-cosine crossfade.
+// While the rpm moves the recording plays in order; while it holds, a small forward loop runs over the last
+// grains, and the loop-back point is the grain whose start best matches the natural successor. Load drives
+// the on-load / off-load crossfade. Near idle the idle recording takes over as a pitched seamless loop.
+#pragma once
+#include "ces_pack.h"
+#include <memory>
+
+namespace ces
+{
+struct Params
+{
+    float rpm = 800;              // engine rpm; firing frequency = rpm * cylinders / 120
+    float load = 0;               // 0 = closed throttle (off-load sweep), 1 = full load (on-load sweep)
+    float volumeDb = 0;
+    float balance = 0;            // -1 engine only .. 0 both .. +1 exhaust only
+    float width = 0.2f;           // engine panned left, exhaust right by this much
+    float blendStart = 0.08f;     // load where the off-load -> on-load crossfade starts
+    float blendEnd = 0.25f;       // load where it ends
+    float partialLevel = 0.6f;    // on-load level at blendEnd, relative to full load
+    float fullLoadAt = 0.6f;      // load at and above which the on-load sweep plays at full level
+    float offLoadDb = -6;         // off-load sweep level
+    float loadSmoothMs = 150;
+    float rpmSmoothMs = 30;
+    float crossfade = 0.25f;      // grain crossfade, fraction of a grain
+    int loopWindow = 4;           // grains; how far the player may drift before it skips or loops back
+    float rpmLevelRangeDb = 10;   // level rises by this much from idle to the top of the sweeps
+    float idleFadeStart = 100;    // rpm above the pack's idle rpm where the idle loop starts fading out
+    float idleFadeWidth = 400;    // rpm over which it fades out
+    float idleLevelDb = 0;
+    float pitchCents = 0;
+    bool grainNormalize = true;   // per-grain level normalisation (off: the recording's own level changes)
+};
+
+class Synth
+{
+public:
+    // Not real-time safe with respect to Process: the caller must not call both at once.
+    void SetPack(std::shared_ptr<const Pack> pack);
+    const Pack* GetPack() const { return pack_.get(); }
+    void SetSampleRate(int rate) { outRate_ = rate > 0 ? rate : 48000; }
+    void Reset();
+    // Interleaved output, overwritten. Any channel count; channels beyond two stay silent.
+    void Process(float* out, int frames, int channels, const Params& p);
+    float CurrentRpm() const { return smRpm_; }
+
+private:
+    static const int kChunk = 64, kMaxGrains = 24;
+    struct Grain
+    {
+        const Sweep* s; long long start; long n; int F; double srcBase, ratio; float gain;
+    };
+    struct Walker
+    {
+        int idx = -1;
+        int Pick(const Sweep& s, float fr, int W);
+    };
+    struct LayerState
+    {
+        Walker wa, wd;
+        double nextAt = 0;
+        Grain g[kMaxGrains]; int ng = 0;
+        double idlePos = 0; float idleGain = 0;
+        void Clear() { wa = Walker(); wd = Walker(); nextAt = 0; ng = 0; idlePos = 0; idleGain = 0; }
+    };
+    void AddGrain(LayerState& L, const Sweep& s, int gi, long long start, double dlen, int F, float gain);
+    void RenderGrains(LayerState& L, long long c0, int len, float* dst);
+
+    std::shared_ptr<const Pack> pack_;
+    int outRate_ = 48000;
+    long long clock_ = 0;
+    bool primed_ = false;
+    float smRpm_ = 0, smLoad_ = 0, master_ = 0;
+    LayerState ls_[2];
+};
+} // namespace ces
