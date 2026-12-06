@@ -55,7 +55,7 @@ Put the recordings in one folder with these names:
 | `EXHAUST_DECEL.wav` | Exhaust, same take as the engine (optional) |
 | `EXHAUST_IDLE.wav` | Exhaust, same take as the engine (optional) |
 
-Each sweep must be one pull through the rev range in one gear, and the two sweeps should cover about the same range; `cespack` warns when they do not meet. The idle recordings are optional: without them the low end of the sweeps plays at idle, or the speed given with `idle=<rpm>` when the sweeps start below idle (in gear). Any sample rate works. The WAVs can be 16, 24 or 32-bit PCM or 32-bit float, mono or stereo; stereo is mixed down. Then run:
+Each sweep must be one pull through the rev range in one gear, and the two sweeps should cover about the same range; `cespack` warns when they do not meet. The pack's rev range is everything either sweep covers, and `cespack` prints how long each sweep lasts. The idle recordings are optional: without them the low end of the sweeps plays at idle, or the speed given with `idle=<rpm>` when the sweeps start below idle (in gear). Any sample rate works. The WAVs can be 16, 24 or 32-bit PCM or 32-bit float, mono or stereo; stereo is mixed down. Then run:
 
 ```
 build\cespack.exe <folder> <cylinders> <out.ces> [name] [idle=<rpm>]
@@ -105,7 +105,7 @@ The plugin uses the bank's copy of the engine pack. Instances that use the same 
 
 ## Offline checks
 
-Render the 24 s drive scenario (or `hold` instead of `scenario`: 3 s each at idle and five held RPM Ratios, on-load then off-load):
+Render the drive scenario in the car's own timing: idle, up at full load following the on-load recording's speed curve and length, 2 s at the top, down off-load following the off-load recording's, idle. `fixed` instead of `scenario` is a 24 s drive with the same timing for every pack; `hold` is 3 s each at idle and five held RPM Ratios, on-load then off-load:
 
 ```
 build\cesrender.exe pack.ces out.wav scenario

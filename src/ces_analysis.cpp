@@ -378,8 +378,9 @@ bool BuildPack(const PackSources& src0, int cylinders, const std::string& name, 
     Log(log, "off-load sweep%s: %d grains, %.1f..%.1f Hz firing (search span %.0f %%)\n", pair ? "s (engine + exhaust, shared grid)" : "", E0.dec.NumGrains(), E0.dec.key.front(), E0.dec.key.back(), (spans[bd] - 1) * 100);
     if (!out.layer[0].Valid()) { Log(log, "engine sweeps are required\n"); return false; }
     const Layer& E = out.layer[0];
-    out.fLo = std::max(E.acc.key.front(), E.dec.key.back());
-    out.fHi = std::min(E.acc.key.back(), E.dec.key.front());
+    // the range is everything either recording covers: all of the on-load and all of the off-load sweep plays
+    out.fLo = std::min(E.acc.key.front(), E.dec.key.back());
+    out.fHi = std::max(E.acc.key.back(), E.dec.key.front());
     out.fIdle = out.fLo;
     {
         // the two sweeps should meet at both ends; an octave apart means one pitch track locked to a harmonic
@@ -390,6 +391,7 @@ bool BuildPack(const PackSources& src0, int cylinders, const std::string& name, 
     }
     if (src.idle[0].size() > (size_t)SR / 2) out.fIdle = MeasureIdleFiring(src.idle[0], out.fLo);
     for (int i = 0; i < 2; ++i) if (src.idle[i].size() > (size_t)SR / 2) out.layer[i].idle = MakeIdleLoop(src.idle[i]);
+    Log(log, "on-load sweep lasts %.1f s, off-load sweep %.1f s\n", (E.acc.mark.back() - E.acc.mark.front()) / (double)SR, (E.dec.mark.back() - E.dec.mark.front()) / (double)SR);
     Log(log, "sweeps cover %.1f..%.1f Hz firing = %.0f..%.0f rpm; idle %.1f Hz = %.0f rpm\n",
         out.fLo, out.fHi, out.FiringToRpm(out.fLo), out.FiringToRpm(out.fHi), out.fIdle, out.IdleRpm());
     return true;

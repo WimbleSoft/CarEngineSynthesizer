@@ -1,6 +1,9 @@
 // cesrender: offline render through the synthesiser core (no FMOD), for listening and A/B checks.
-//   cesrender <pack.ces> <out.wav> [scenario|hold|ab] [solo=engine|exhaust] [param=value ...]
-// scenario: 24 s drive (idle, full-load run to the top, off-load coast, half-load, hold, coast).
+//   cesrender <pack.ces> <out.wav> [scenario|fixed|hold|ab] [solo=engine|exhaust] [param=value ...]
+// scenario: the car's own timing: idle, up at full load following the on-load recording's speed curve and length,
+//           2 s at the top, down off-load following the off-load recording's, idle.
+// fixed:    24 s drive with the same timing for every pack (idle, 6 s full-load run to the top, 4 s off-load
+//           coast, half-load, hold, coast).
 // hold:     3 s each at idle and at RPM Ratio 0.25, 0.4, 0.6, 0.8 and 1.0, on-load, then the same off-load (36 s).
 // ab:       the on-load recording, 1 s of silence, then the synthesiser driven by that recording's own
 //           pitch curve at full load (left channel is what tools/abfft.py compares).
@@ -32,7 +35,7 @@ static bool SetParam(ces::Params& p, const char* kv)
 
 int main(int argc, char** argv)
 {
-    if (argc < 3) { std::printf("usage: cesrender <pack.ces> <out.wav> [scenario|hold|ab] [solo=engine|exhaust] [param=value ...]\n"); return 2; }
+    if (argc < 3) { std::printf("usage: cesrender <pack.ces> <out.wav> [scenario|fixed|hold|ab] [solo=engine|exhaust] [param=value ...]\n"); return 2; }
     FILE* f = std::fopen(argv[1], "rb");
     if (!f) { std::printf("cannot open %s\n", argv[1]); return 1; }
     std::vector<uint8_t> bytes;
@@ -55,7 +58,7 @@ int main(int argc, char** argv)
     }
     for (int i = 3; i < argc; ++i)
     {
-        if (!std::strcmp(argv[i], "ab") || !std::strcmp(argv[i], "scenario") || !std::strcmp(argv[i], "hold")) continue;
+        if (!std::strcmp(argv[i], "ab") || !std::strcmp(argv[i], "scenario") || !std::strcmp(argv[i], "hold") || !std::strcmp(argv[i], "fixed")) continue;
         if (!std::strncmp(argv[i], "solo=", 5)) { solo = !std::strcmp(argv[i] + 5, "exhaust") ? 1 : 0; continue; }
         if (!SetParam(prm, argv[i])) { std::printf("unknown argument %s\n", argv[i]); return 2; }
     }
@@ -71,13 +74,39 @@ int main(int argc, char** argv)
     synth.SetSampleRate(SR);
     synth.SetPack(pack);
     const ces::Sweep& A = P.layer[0].acc;
-    const double T = ab ? (double)A.x.size() / P.sampleRate : argc >= 4 && !std::strcmp(argv[3], "hold") ? 36.0 : 24.0;
+    const ces::Sweep& D = P.layer[0].dec;
+    const bool fixed = argc >= 4 && !std::strcmp(argv[3], "fixed");
+    // length of each recording's sweep, first to last grain mark
+    const double Ta = (A.mark.back() - A.mark.front()) / (double)P.sampleRate, Td = (D.mark.back() - D.mark.front()) / (double)P.sampleRate;
+    const double T = ab ? (double)A.x.size() / P.sampleRate : argc >= 4 && !std::strcmp(argv[3], "hold") ? 36.0 : fixed ? 24.0 : 6.0 + Ta + Td;
+    if (!ab) std::printf("on-load sweep %.1f s, off-load sweep %.1f s\n", Ta, Td);
     // scenario position u: 0.0 = idle, 1.0 = top of the recording, as an RPM Ratio
     const float idle = prm.idleRatio, top = 1.0f;
     auto toRatio = [&](float f) { return prm.idleRatio + (f - P.fIdle) / (P.fHi - P.fIdle) * (1 - prm.idleRatio); };
     const bool hold = argc >= 4 && !std::strcmp(argv[3], "hold");
+    // firing frequency of a recording t seconds into its sweep, from its grain keys
+    auto curve = [&](const ces::Sweep& S, double t)
+    {
+        double p = S.mark.front() + t * P.sampleRate;
+        size_t j = (size_t)(std::upper_bound(S.mark.begin(), S.mark.end(), (uint32_t)std::min(p, 4e9)) - S.mark.begin());
+        if (j > 0) --j;
+        if (j + 1 >= S.mark.size()) j = S.mark.size() - 2;
+        float u = (float)std::min(1.0, std::max(0.0, (p - S.mark[j]) / ((double)S.mark[j + 1] - S.mark[j])));
+        return S.key[j] + (S.key[j + 1] - S.key[j]) * u;
+    };
     auto scenario = [&](double t, float& rpm, float& load)
     {
+        if (!hold && !fixed)
+        {
+            // the car's own timing: 2 s idle, up at full load the way and as long as the on-load recording goes,
+            // 2 s at the top, down off-load the way and as long as the off-load recording goes, 2 s idle
+            if (t < 2) { rpm = idle; load = 0.05f; }
+            else if (t < 2 + Ta) { rpm = toRatio(curve(A, t - 2)); load = 1; }
+            else if (t < 4 + Ta) { rpm = toRatio(A.key.back()); load = 1; }
+            else if (t < 4 + Ta + Td) { rpm = toRatio(curve(D, t - 4 - Ta)); load = 0; }
+            else { rpm = idle; load = 0.05f; }
+            return;
+        }
         if (hold)
         {
             // held RPM: 3 s each at idle, 0.25, 0.4, 0.6, 0.8, 1.0, at full load, then the same off-load
