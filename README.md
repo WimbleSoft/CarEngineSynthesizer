@@ -12,7 +12,7 @@ It has three parts:
 
 The analysis does three things:
 
-1. It tracks the firing frequency of each sweep, starting at the clean low-rpm end and following the pitch frame by frame within ±12 %. The track is median filtered and made monotone.
+1. It cuts quiet lead-ins and tails, then tracks the firing frequency of each sweep, starting at the first clear frame near the low-rpm end and following the pitch frame by frame. It tracks each sweep with several search widths and keeps the pair of tracks that meet at the top and bottom of the rev range. The track is median filtered and made monotone; a sweep that turns back (a gear change) is used up to that point.
 2. It cuts the sweep into grains of one full engine cycle, that is, as many firing periods as the engine has cylinders. The grain marks come from integrating that curve.
 3. It works out each grain's native firing frequency from its own length.
 
@@ -54,7 +54,7 @@ Put the recordings in one folder with these names:
 | `EXHAUST_DECEL.wav` | Exhaust, same take as the engine (optional) |
 | `EXHAUST_IDLE.wav` | Exhaust, same take as the engine (optional) |
 
-Any sample rate works. The WAVs can be 16, 24 or 32-bit PCM or 32-bit float, mono or stereo; stereo is mixed down. Then run:
+Each sweep must be one pull through the rev range in one gear, and the two sweeps should cover about the same range; `cespack` warns when they do not meet. The idle recordings are optional: without them the low end of the sweeps plays at idle. Any sample rate works. The WAVs can be 16, 24 or 32-bit PCM or 32-bit float, mono or stereo; stereo is mixed down. Then run:
 
 ```
 build\cespack.exe <folder> <cylinders> <out.ces> [name]

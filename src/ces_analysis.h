@@ -13,7 +13,7 @@ bool ReadWavMono(const std::string& path, std::vector<float>& out, std::string* 
 bool WriteWavStereo16(const std::string& path, const std::vector<float>& left, const std::vector<float>& right, int rate);
 
 // Normalised autocorrelation pitch estimate in [fmin, fmax] around sample c (0 when out of range).
-float EstimatePitch(const std::vector<float>& x, size_t c, float fmin, float fmax, float* clarity);
+float EstimatePitch(const std::vector<float>& x, size_t c, float fmin, float fmax, float* clarity, int window = 2048);
 
 // Cuts a sweep into one-engine-cycle grains. rising = on-load sweep (pitch goes up over time).
 bool AnalyseSweep(const std::vector<float>& x, bool rising, int cylinders, Sweep& out, std::string* log = nullptr);

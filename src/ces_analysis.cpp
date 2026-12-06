@@ -99,9 +99,9 @@ bool WriteWavStereo16(const std::string& path, const std::vector<float>& l, cons
     return true;
 }
 
-float EstimatePitch(const std::vector<float>& x, size_t c, float fmin, float fmax, float* clarity)
+float EstimatePitch(const std::vector<float>& x, size_t c, float fmin, float fmax, float* clarity, int window)
 {
-    const int W = 2048;
+    const int W = window;
     int lagMin = std::max(2, (int)(SR / fmax)), lagMax = (int)(SR / fmin);
     if (c < (size_t)W / 2 || c + W / 2 + lagMax + 1 >= x.size()) { *clarity = 0; return 0; }
     size_t s = c - W / 2;
@@ -126,27 +126,45 @@ struct Grid
 {
     std::vector<size_t> mark;
     std::vector<float> freq, key;
+    double cutAt = 0; // > 0: the sweep turned back here (seconds) and only the part before it is used
 };
 
-static bool MakeGrid(const std::vector<float>& x, bool rising, int cyl, Grid& g, std::string* log)
+static bool MakeGrid(const std::vector<float>& x, bool rising, int cyl, Grid& g, std::string* log, float span = 1.05f, bool gate = true)
 {
     const size_t hop = SR / 100;
     if (x.size() < (size_t)SR / 2) { Log(log, "sweep too short\n"); return false; }
     const size_t nf = x.size() / hop;
-    // 1) continuity pitch track, seeded at the clean low-rpm end (start of accel, end of decel),
-    //    each frame searched within +-12 % of the previous estimate
+    // 1) continuity pitch track. It is seeded near the low-rpm end (start of accel, end of decel), where the
+    //    firing frequency is the lowest strong pitch, at the first frame with a clear pitch (the very end is
+    //    often silence or a fade). From there it is followed outwards both ways, each frame searched within
+    //    +-'span' of the previous one. No single span suits every recording: a wide one runs away to an octave
+    //    error on a noisy sweep, a narrow one loses a fast sweep. BuildPack tries several and keeps the pair
+    //    of tracks that agree.
     std::vector<float> f(nf, 0);
-    long start = rising ? 8 : (long)nf - 12, step = rising ? 1 : -1;
-    float cl, seedMax = std::max(80.0f, 10.0f * cyl);
-    float prev = EstimatePitch(x, start * hop, 15, seedMax, &cl);
-    if (!(prev > 0)) { Log(log, "no pitch at the low-rpm end\n"); return false; }
-    for (long i = start; i >= 0 && i < (long)nf; i += step)
+    float cl, seedF = 0, seedCl = 0; long start = -1;
+    const float seedMax = std::max(80.0f, 10.0f * cyl);
+    for (long n = 8; n < (long)nf * 2 / 5; n += 5)
     {
-        float v = EstimatePitch(x, i * hop, prev / 1.12f, prev * 1.12f, &cl);
-        if (v > 0) prev = v;
-        f[i] = prev;
+        const long i = rising ? n : (long)nf - 1 - n;
+        float v = EstimatePitch(x, i * hop, 15, seedMax, &cl, 8192);
+        if (!(v > 0)) continue;
+        if (cl > seedCl) { seedCl = cl; seedF = v; start = i; }
+        if (cl >= 0.6f) break;
     }
-    for (long i = start - step; i >= 0 && i < (long)nf; i -= step) f[i] = f[start];
+    if (start < 0) { Log(log, "no pitch found at the low-rpm end\n"); return false; }
+    for (int dir = 1; dir >= -1; dir -= 2)
+    {
+        float prev = seedF; int miss = 0;
+        for (long i = start; i >= 0 && i < (long)nf; i += dir)
+        {
+            // after unclear frames the pitch may have moved on: search a little wider for each one missed
+            const float w = span + (gate ? 0.01f * std::min(miss, 10) : 0.0f);
+            int W = std::max(2048, std::min(8192, (int)(4 * SR / prev)));
+            float v = EstimatePitch(x, i * hop, prev / w, prev * w, &cl, W);
+            if (v > 0 && (!gate || cl > 0.3f)) { prev = v; miss = 0; } else ++miss; // gate: skip unclear frames
+            f[i] = prev;
+        }
+    }
     // 2) median filter, then force monotone
     std::vector<float> m(nf);
     for (size_t i = 0; i < nf; ++i)
@@ -155,11 +173,21 @@ static bool MakeGrid(const std::vector<float>& x, bool rising, int cyl, Grid& g,
         for (int k = -7; k <= 7; ++k) { long j = (long)i + k; if (j >= 0 && j < (long)nf) w.push_back(f[j]); }
         std::nth_element(w.begin(), w.begin() + w.size() / 2, w.end()); m[i] = w[w.size() / 2];
     }
+    // a sweep that turns back for more than 0.3 s (a gear change) is used up to there
+    size_t used = nf; float run = m[0]; int back = 0;
+    for (size_t i = 1; i < nf; ++i)
+    {
+        run = rising ? std::max(run, m[i]) : std::min(run, m[i]);
+        bool turned = rising ? m[i] < 0.8f * run : m[i] > 1.25f * run;
+        back = turned ? back + 1 : 0;
+        if (back >= 30) { used = i - 29; g.cutAt = used * hop / (double)SR; break; }
+    }
     if (rising) for (size_t i = 1; i < nf; ++i) m[i] = std::max(m[i], m[i - 1]);
     else for (size_t i = 1; i < nf; ++i) m[i] = std::min(m[i], m[i - 1]);
+    const size_t limit = std::min(x.size() - SR / 10, used * hop);
     // 3) grain marks by integrating the curve, one engine cycle (cyl firing periods) at a time
     size_t p = SR / 20;
-    while (p < x.size() - SR / 10)
+    while (p < limit)
     {
         size_t fi = std::min(nf - 1, p / hop);
         float fr = m[fi];
@@ -282,26 +310,84 @@ std::vector<int16_t> MakeIdleLoop(const std::vector<float>& y0)
     return loop;
 }
 
-bool BuildPack(const PackSources& src, int cylinders, const std::string& name, Pack& out, std::string* log)
+// Cuts the quiet lead-in and tail (more than 30 dB under the loud part) off a sweep, the same way on both layers.
+static void TrimQuietEnds(std::vector<float>& e, std::vector<float>& x, const char* what, std::string* log)
 {
+    const size_t hop = SR / 20, nf = e.size() / hop;
+    if (nf < 10) return;
+    std::vector<float> db(nf);
+    for (size_t i = 0; i < nf; ++i)
+    {
+        double s = 0;
+        for (size_t k = 0; k < hop; ++k) { float v = e[i * hop + k]; if (i * hop + k < x.size()) v = 0.5f * (v + x[i * hop + k]); s += v * v; }
+        db[i] = (float)(10 * std::log10(s / hop + 1e-20));
+    }
+    std::vector<float> sorted = db; std::sort(sorted.begin(), sorted.end());
+    const float thr = sorted[nf * 9 / 10] - 30;
+    size_t a = 0, b = nf;
+    while (a < nf && db[a] < thr) ++a;
+    while (b > a && db[b - 1] < thr) --b;
+    if (b - a < 10 || (a <= 1 && b + 1 >= nf)) return;
+    const size_t s0 = a > 0 ? (a - 1) * hop : 0, s1 = std::min(e.size(), (b + 1) * hop);
+    Log(log, "%s: quiet ends cut, %.2f..%.2f s of %.2f s kept\n", what, s0 / (double)SR, s1 / (double)SR, e.size() / (double)SR);
+    if (!x.empty()) { x.resize(std::min(x.size(), s1)); x.erase(x.begin(), x.begin() + std::min(x.size(), s0)); }
+    e.resize(s1); e.erase(e.begin(), e.begin() + s0);
+}
+
+bool BuildPack(const PackSources& src0, int cylinders, const std::string& name, Pack& out, std::string* log)
+{
+    PackSources src = src0;
+    TrimQuietEnds(src.acc[0], src.acc[1], "on-load sweep", log);
+    TrimQuietEnds(src.dec[0], src.dec[1], "off-load sweep", log);
     out = Pack();
     out.sampleRate = SR; out.cylinders = (uint32_t)cylinders; out.name = name;
     Layer &E0 = out.layer[0], &X0 = out.layer[1];
-    if (!src.acc[1].empty() && !src.dec[1].empty())
+    const bool pair = !src.acc[1].empty() && !src.dec[1].empty();
+    // engine and exhaust of one take share one grain grid, tracked on their mix, so the two layers stay
+    // locked to each other the way they were recorded
+    auto mixOf = [&](const std::vector<float>& e, const std::vector<float>& x)
     {
-        if (!AnalyseSweepPair(src.acc[0], src.acc[1], true, cylinders, E0.acc, X0.acc, log)) return false;
-        if (!AnalyseSweepPair(src.dec[0], src.dec[1], false, cylinders, E0.dec, X0.dec, log)) return false;
-    }
-    else
+        if (!pair) return e;
+        std::vector<float> m(std::min(e.size(), x.size()));
+        for (size_t k = 0; k < m.size(); ++k) m[k] = 0.5f * (e[k] + x[k]);
+        return m;
+    };
+    const std::vector<float> accMix = mixOf(src.acc[0], src.acc[1]), decMix = mixOf(src.dec[0], src.dec[1]);
+    // track each sweep with several search spans and keep the pair of tracks that agree best: the two sweeps
+    // of one engine meet at the top and at the bottom, and neither should turn back
+    static const float spans[] = { 1.05f, 1.08f, 1.12f, 1.12f };
+    static const bool gates[] = { true, true, true, false };
+    const int NV = 4;
+    Grid ga[NV], gd[NV]; bool oka[NV], okd[NV];
+    for (int k = 0; k < NV; ++k) { oka[k] = MakeGrid(accMix, true, cylinders, ga[k], nullptr, spans[k], gates[k]); okd[k] = MakeGrid(decMix, false, cylinders, gd[k], nullptr, spans[k], gates[k]); }
+    int ba = -1, bd = -1; double bestScore = 1e30;
+    for (int a = 0; a < NV; ++a) for (int d = 0; d < NV; ++d)
     {
-        if (!AnalyseSweep(src.acc[0], true, cylinders, E0.acc, log)) return false;
-        if (!AnalyseSweep(src.dec[0], false, cylinders, E0.dec, log)) return false;
+        if (!oka[a] || !okd[d]) continue;
+        double sc = std::fabs(std::log2(ga[a].key.back() / gd[d].key.front())) + 0.5 * std::fabs(std::log2(ga[a].key.front() / gd[d].key.back()))
+                  + (ga[a].cutAt > 0 ? 0.5 : 0) + (gd[d].cutAt > 0 ? 0.5 : 0) + 0.001 * (a + d);
+        if (sc < bestScore) { bestScore = sc; ba = a; bd = d; }
     }
+    if (ba < 0) { Log(log, "no usable pitch track in the sweeps\n"); return false; }
+    if (ga[ba].cutAt > 0) Log(log, "note: the on-load sweep turns back at %.1f s (gear change?); only the part before it is used\n", ga[ba].cutAt);
+    if (gd[bd].cutAt > 0) Log(log, "note: the off-load sweep turns back at %.1f s (gear change?); only the part before it is used\n", gd[bd].cutAt);
+    FillSweep(src.acc[0], ga[ba], cylinders, E0.acc);
+    FillSweep(src.dec[0], gd[bd], cylinders, E0.dec);
+    if (pair) { FillSweep(src.acc[1], ga[ba], cylinders, X0.acc); FillSweep(src.dec[1], gd[bd], cylinders, X0.dec); }
+    Log(log, "on-load sweep%s: %d grains, %.1f..%.1f Hz firing (search span %.0f %%)\n", pair ? "s (engine + exhaust, shared grid)" : "", E0.acc.NumGrains(), E0.acc.key.front(), E0.acc.key.back(), (spans[ba] - 1) * 100);
+    Log(log, "off-load sweep%s: %d grains, %.1f..%.1f Hz firing (search span %.0f %%)\n", pair ? "s (engine + exhaust, shared grid)" : "", E0.dec.NumGrains(), E0.dec.key.front(), E0.dec.key.back(), (spans[bd] - 1) * 100);
     if (!out.layer[0].Valid()) { Log(log, "engine sweeps are required\n"); return false; }
     const Layer& E = out.layer[0];
     out.fLo = std::max(E.acc.key.front(), E.dec.key.back());
     out.fHi = std::min(E.acc.key.back(), E.dec.key.front());
     out.fIdle = out.fLo;
+    {
+        // the two sweeps should meet at both ends; an octave apart means one pitch track locked to a harmonic
+        const float top = E.acc.key.back() / E.dec.key.front(), low = E.acc.key.front() / E.dec.key.back();
+        if (top > 1.8f || top < 0.55f || low > 1.8f || low < 0.55f)
+            Log(log, "warning: the sweeps do not meet (on-load %.0f..%.0f Hz, off-load %.0f..%.0f Hz): different rev ranges, or a pitch track an octave off\n",
+                E.acc.key.front(), E.acc.key.back(), E.dec.key.front(), E.dec.key.back());
+    }
     if (src.idle[0].size() > (size_t)SR / 2) out.fIdle = MeasureIdleFiring(src.idle[0], out.fLo);
     for (int i = 0; i < 2; ++i) if (src.idle[i].size() > (size_t)SR / 2) out.layer[i].idle = MakeIdleLoop(src.idle[i]);
     Log(log, "sweeps cover %.1f..%.1f Hz firing = %.0f..%.0f rpm; idle %.1f Hz = %.0f rpm\n",
