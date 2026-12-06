@@ -11,6 +11,16 @@ static const int kMinPool = 6;          // and in grains
 static float DbToGain(float db) { return db <= -80.0f ? 0.0f : std::pow(10.0f, db / 20.0f); }
 static float Clamp01(float v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
 
+// Gain of one grain. Normalising evens out the level along a sweep, but only by kMaxNormGain either way: the
+// quiet ends of a recording (a fading idle, a lead-in) are mostly noise and rumble, and raising them to the
+// level of the rest makes them hiss.
+static const float kMaxNormGain = 2.0f; // 6 dB
+static float GrainGain(const Sweep& s, int i, bool normalize, float trim)
+{
+    if (!normalize) return s.flatGain * trim;
+    return std::max(s.flatGain / kMaxNormGain, std::min(s.flatGain * kMaxNormGain, s.gain[i])) * trim;
+}
+
 void Synth::SetPack(std::shared_ptr<const Pack> pack)
 {
     pack_ = std::move(pack);
@@ -210,6 +220,8 @@ void Synth::Process(float* out, int frames, int channels, const Params& p)
             if (!Ly.Valid() || layerGain[li] <= 0) { L.ng = 0; continue; }
             // the sweeps give way to the idle loop near idle (only when the layer has one)
             const float duck = Ly.idle.empty() ? 1.0f : 1 - gIdle, gOn = gOn0 * duck, gOff = gOff0 * duck;
+            // an off-load sweep recorded much quieter than the on-load one is not raised all the way to it
+            const float decTrim = std::min(1.0f, kMaxNormGain * Ly.acc.flatGain / Ly.dec.flatGain);
             if (L.nextAt < (double)t0 - 4 * est) L.nextAt = (double)t0; // fell behind (e.g. after a pause)
             for (int guard = 0; guard < 16; ++guard)
             {
@@ -222,8 +234,8 @@ void Synth::Process(float* out, int frames, int channels, const Params& p)
                 const long long start = (long long)L.nextAt - F / 2;
                 if (start >= t1) break;
                 L.wa = wa; L.wd = wd;
-                if (gOn > 1e-4f) AddGrain(L, Ly.acc, ga, wa.off, start, dlen, F, gOn * (p.grainNormalize ? Ly.acc.gain[ga] : Ly.acc.flatGain));
-                if (gOff > 1e-4f) AddGrain(L, Ly.dec, gd, wd.off, start, dlen, F, gOff * (p.grainNormalize ? Ly.dec.gain[gd] : Ly.dec.flatGain));
+                if (gOn > 1e-4f) AddGrain(L, Ly.acc, ga, wa.off, start, dlen, F, gOn * GrainGain(Ly.acc, ga, p.grainNormalize, 1.0f));
+                if (gOff > 1e-4f) AddGrain(L, Ly.dec, gd, wd.off, start, dlen, F, gOff * GrainGain(Ly.dec, gd, p.grainNormalize, decTrim));
                 L.nextAt += dlen;
             }
             RenderGrains(L, t0, len, dst);

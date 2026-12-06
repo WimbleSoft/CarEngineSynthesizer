@@ -27,7 +27,7 @@ At run time the synthesiser works like this:
   - While the RPM holds, the grains are shuffled: each one is drawn at random from the grains within at least 0.2 s, and at least six grains, of the target, among the five whose start best matches the grain just played, and never one of the last four. Each drawn grain is slid by up to half a firing period to line up with the grain it follows, so the crossfade joins like with like. Engine cycles at one speed are alike, so this sounds steady without the period of a loop.
 - **Load.** Load drives the crossfade between the off-load and on-load sweeps, with equal power over a narrow band, 0.08–0.25 by default. Above that band only the on-load sweep plays, and partial load sounds like a quieter on-load. Two sweeps at full level together comb-filter.
 - **Idle.** Near idle, the idle loop takes over, pitched to the RPM.
-- **Level.** Every grain is level-normalised, and the level rises with RPM.
+- **Level.** Every grain is level-normalised, by at most 6 dB either way, and the level rises with RPM. The limit keeps the quiet ends of a recording, which are mostly noise, from being raised into a hiss. An off-load sweep recorded much quieter than the on-load one stays quieter.
 
 **RPM Ratio** is the engine speed as a fraction of the car's redline (rpm / redline). Recordings rarely cover a car's whole rev range, so the plugin spreads the ratio over the recording instead: **Idle Ratio** (idle rpm / redline, 0.1 by default) plays the recording's idle, and 1 plays the top of the recording. The ratio stops at 1.05: just past the redline the top of the recording rises a little in pitch, and no further. The game sends rpm / redline, or an automation curve divides the game's RPM by the redline.
 
