@@ -1,4 +1,4 @@
-﻿# CarEngineSynthesizer
+# CarEngineSynthesizer
 
 A granular car engine for FMOD, driven by **RPM Ratio** (rpm / redline) and **Load**. It is built from six recordings of one engine: an on-load sweep, an off-load sweep and an idle, each for the engine and for the exhaust. This is the same kind of material racing and open-world games record in motion.
 
@@ -25,7 +25,7 @@ At run time the synthesiser works like this:
   - While the RPM moves along the recording, the recording plays in order.
   - Small drift is corrected by skipping one grain, and a large jump goes straight to the target.
   - While the RPM holds, the grains are shuffled: each one is drawn at random from the grains within at least 0.2 s, and at least six grains, of the target, among the five whose start best matches the grain just played, and never one of the last four. Each drawn grain is slid by up to half a firing period to line up with the grain it follows, so the crossfade joins like with like. Engine cycles at one speed are alike, so this sounds steady without the period of a loop. Beyond the nearest three grains either side, only grains recorded within 4 % of the wanted speed are used, so the shuffle does not mix timbres where the recording sweeps fast.
-- **Load.** Load drives the crossfade between the off-load and on-load sweeps, with equal power over a narrow band, 0.08â€“0.25 by default. Above that band only the on-load sweep plays, and partial load sounds like a quieter on-load. Two sweeps at full level together comb-filter.
+- **Load.** Load drives the crossfade between the off-load and on-load sweeps, with equal power over a narrow band, 0.08–0.25 by default. Above that band only the on-load sweep plays, and partial load sounds like a quieter on-load. Two sweeps at full level together comb-filter.
 - **Idle.** Near idle, the idle loop takes over, pitched to the RPM.
   - A moving RPM is followed along the recording grain by grain in whichever direction it moves. A rising RPM runs against the off-load recording, so its grains are then played in reverse order, each one phase-aligned, instead of shuffled.
 - **Level.** Every grain is level-normalised, by at most 6 dB either way, and the level rises with RPM. The limit keeps the quiet ends of a recording, which are mostly noise, from being raised into a hiss. An off-load sweep recorded much quieter than the on-load one is raised by at most 12 dB more than it.
@@ -82,24 +82,24 @@ The plugin uses the bank's copy of the engine pack. Instances that use the same 
 
 | Name | Range | Default | Meaning |
 |---|---|---|---|
-| RPM Ratio | 0â€“1.05 | 0.1 | Engine speed / redline; 1 = top of the recording |
-| Idle Ratio | 0â€“0.5 | 0.1 | RPM Ratio at idle (idle rpm / redline); plays the recording's idle |
-| Load | 0â€“1 | 0 | 0 is closed throttle (off-load sweep), 1 is full load (on-load sweep) |
-| Volume | âˆ’80â€“10 dB | 0 | Output level |
-| Balance | âˆ’1â€“1 | 0 | âˆ’1 is engine only, +1 is exhaust only |
-| Width | 0â€“1 | 0.2 | Engine panned left and exhaust right |
-| Blend Start / Blend End | 0â€“1 | 0.08 / 0.25 | Load band of the off-load to on-load crossfade |
-| Partial Level | 0â€“1 | 0.6 | On-load level at Blend End, relative to full load |
-| Full Load At | 0.05â€“1 | 0.6 | Load where the on-load sweep reaches full level |
-| Off-Load Level | âˆ’40â€“6 dB | âˆ’6 | Off-load sweep level |
-| Load Smoothing | 0â€“2000 ms | 150 | Load follower time constant |
-| RPM Smoothing | 0â€“1000 ms | 30 | RPM follower time constant |
-| Crossfade | 0.05â€“0.5 | 0.25 | Grain crossfade, as a fraction of a grain |
-| Loop Window | 1â€“16 | 2 | How many grains playback may drift before it skips or loops back; a held RPM shuffles grains from a larger pool |
-| RPM Level Range | 0â€“30 dB | 10 | Level rise from idle to the top of the sweeps |
+| RPM Ratio | 0–1.05 | 0.1 | Engine speed / redline; 1 = top of the recording |
+| Idle Ratio | 0–0.5 | 0.1 | RPM Ratio at idle (idle rpm / redline); plays the recording's idle |
+| Load | 0–1 | 0 | 0 is closed throttle (off-load sweep), 1 is full load (on-load sweep) |
+| Volume | −80–10 dB | 0 | Output level |
+| Balance | −1–1 | 0 | −1 is engine only, +1 is exhaust only |
+| Width | 0–1 | 0.2 | Engine panned left and exhaust right |
+| Blend Start / Blend End | 0–1 | 0.08 / 0.25 | Load band of the off-load to on-load crossfade |
+| Partial Level | 0–1 | 0.6 | On-load level at Blend End, relative to full load |
+| Full Load At | 0.05–1 | 0.6 | Load where the on-load sweep reaches full level |
+| Off-Load Level | −40–6 dB | −6 | Off-load sweep level |
+| Load Smoothing | 0–2000 ms | 150 | Load follower time constant |
+| RPM Smoothing | 0–1000 ms | 30 | RPM follower time constant |
+| Crossfade | 0.05–0.5 | 0.25 | Grain crossfade, as a fraction of a grain |
+| Loop Window | 1–16 | 2 | How many grains playback may drift before it skips or loops back; a held RPM shuffles grains from a larger pool |
+| RPM Level Range | 0–30 dB | 10 | Level rise from idle to the top of the sweeps |
 | Idle Fade Start / Width | ratio | 0.02 / 0.07 | Where above Idle Ratio the idle loop fades out, and over what range |
-| Idle Level | âˆ’40â€“12 dB | 0 | Idle loop level |
-| Pitch | Â±1200 cents | 0 | Pitch offset |
+| Idle Level | −40–12 dB | 0 | Idle loop level |
+| Pitch | ±1200 cents | 0 | Pitch offset |
 | Grain Normalize | on/off | on | Level-normalise every grain |
 | Engine Data | `.ces` | | Engine pack |
 
@@ -131,7 +131,7 @@ build\cesfmod.exe build\fmod_carengine.dll pack.ces out.wav
 
 Any parameter can be set on the `cesrender` command line, for example `crossfade=0.3 loopWindow=8 blendEnd=0.4`. Use `solo=engine` or `solo=exhaust` to hear one layer.
 
-On a 6-cylinder test set the A/B mean third-octave band difference is 0.57 dB. Rendering is about 80Ã— real time per instance on one core while the RPM holds, and faster while it moves.
+On a 6-cylinder test set the A/B mean third-octave band difference is 0.57 dB. Rendering is about 80× real time per instance on one core while the RPM holds, and faster while it moves.
 
 ## License
 
