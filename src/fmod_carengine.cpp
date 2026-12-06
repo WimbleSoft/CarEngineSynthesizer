@@ -243,7 +243,7 @@ extern "C" F_EXPORT FMOD_DSP_DESCRIPTION* F_CALL FMODGetDSPDescription()
     if (init) return &desc;
     init = true;
 
-    FMOD_DSP_DECLARE_PARAMDESC_FLOAT(rpm, "RPM Ratio", "Engine speed as a fraction of the redline (rpm / redline). 1 = top of the recording.", "", 0, 1, 0.1f);
+    FMOD_DSP_DECLARE_PARAMDESC_FLOAT(rpm, "RPM Ratio", "Engine speed as a fraction of the redline (rpm / redline). 1 = top of the recording, up to 1.05 just before the limiter.", "", 0, ces::kMaxRpmRatio, 0.1f);
     FMOD_DSP_DECLARE_PARAMDESC_FLOAT(load, "Load", "Throttle load. 0 = closed throttle (off-load sweep), 1 = full load (on-load sweep).", "", 0, 1, 0);
     FMOD_DSP_DECLARE_PARAMDESC_FLOAT(volume, "Volume", "Output level.", "dB", -80, 10, 0);
     FMOD_DSP_DECLARE_PARAMDESC_FLOAT(balance, "Balance", "-1 engine only, 0 engine and exhaust, +1 exhaust only.", "", -1, 1, 0);

@@ -29,7 +29,7 @@ At run time the synthesiser works like this:
 - **Idle.** Near idle, the idle loop takes over, pitched to the RPM.
 - **Level.** Every grain is level-normalised, and the level rises with RPM.
 
-**RPM Ratio** is the engine speed as a fraction of the car's redline (rpm / redline). Recordings rarely cover a car's whole rev range, so the plugin spreads the ratio over the recording instead: **Idle Ratio** (idle rpm / redline, 0.1 by default) plays the recording's idle, and 1 plays the top of the recording. The ratio stops at 1, so the top of the recording never plays above its own pitch. The game sends rpm / redline, or an automation curve divides the game's RPM by the redline.
+**RPM Ratio** is the engine speed as a fraction of the car's redline (rpm / redline). Recordings rarely cover a car's whole rev range, so the plugin spreads the ratio over the recording instead: **Idle Ratio** (idle rpm / redline, 0.1 by default) plays the recording's idle, and 1 plays the top of the recording. The ratio stops at 1.05: just past the redline the top of the recording rises a little in pitch, and no further. The game sends rpm / redline, or an automation curve divides the game's RPM by the redline.
 
 ## Build (Windows, MSVC)
 
@@ -81,7 +81,7 @@ The plugin uses the bank's copy of the engine pack. Instances that use the same 
 
 | Name | Range | Default | Meaning |
 |---|---|---|---|
-| RPM Ratio | 0–1 | 0.1 | Engine speed / redline; 1 = top of the recording |
+| RPM Ratio | 0–1.05 | 0.1 | Engine speed / redline; 1 = top of the recording |
 | Idle Ratio | 0–0.5 | 0.1 | RPM Ratio at idle (idle rpm / redline); plays the recording's idle |
 | Load | 0–1 | 0 | 0 is closed throttle (off-load sweep), 1 is full load (on-load sweep) |
 | Volume | −80–10 dB | 0 | Output level |

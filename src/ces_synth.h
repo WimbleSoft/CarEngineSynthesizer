@@ -11,6 +11,8 @@
 
 namespace ces
 {
+constexpr float kMaxRpmRatio = 1.05f; // RPM Ratio ceiling: 1 = top of the recording, a little above it before the limiter
+
 struct Params
 {
     float rpmRatio = 0.1f;        // engine speed as a fraction of the redline: rpm / redline. 1 = top of the recording

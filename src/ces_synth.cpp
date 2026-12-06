@@ -103,15 +103,15 @@ void Synth::Process(float* out, int frames, int channels, const Params& p)
     if (!pk || frames <= 0 || channels <= 0) { clock_ += frames > 0 ? frames : 0; return; }
     const double outSR = outRate_, packSR = pk->sampleRate;
     const float pitch = std::pow(2.0f, p.pitchCents / 1200.0f);
-    // rpmRatio idleRatio..1 spans the recording's idle..top firing frequency, linearly; it is held at 1 (the top of the
-    // recording never plays above its own pitch) and continues below idle
+    // rpmRatio idleRatio..1 spans the recording's idle..top firing frequency, linearly; it is held at kMaxRpmRatio
+    // (just past the top, before the limiter) and continues below idle
     const float idleR = std::max(0.0f, std::min(0.95f, p.idleRatio)), span = 1 - idleR;
     const int W = std::max(1, p.loopWindow);
     const float xf = std::max(0.02f, std::min(0.5f, p.crossfade));
     const float bal = std::max(-1.0f, std::min(1.0f, p.balance)), width = Clamp01(p.width);
     const float layerGain[2] = { std::min(1.0f, 1 - bal), std::min(1.0f, 1 + bal) };
     const float panL[2] = { 0.5f * (1 + width), 0.5f * (1 - width) };
-    const float target = std::min(1.0f, p.rpmRatio);
+    const float target = std::min(kMaxRpmRatio, p.rpmRatio);
     if (!primed_) { smRpm_ = target; smLoad_ = p.load; master_ = DbToGain(p.volumeDb); primed_ = true; }
 
     float buf[2][kChunk];
