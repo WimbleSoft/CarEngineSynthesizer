@@ -58,8 +58,11 @@ private:
     };
     struct Walker
     {
+        static constexpr int kMaxCand = 64, kTop = 4, kRecent = 3;
         int idx = -1;
-        uint32_t rng = 0x9E3779B9u; // varies the loop-back choice so a held RPM does not repeat one fixed cycle
+        bool held = false;           // the target holds: grains are shuffled instead of played in order
+        int recent_[kRecent] = { -1, -1, -1 };
+        uint32_t rng = 0x9E3779B9u;  // drives the shuffle
         int Pick(const Sweep& s, float fr, int W);
     };
     struct LayerState

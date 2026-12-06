@@ -1,6 +1,7 @@
-// cesrender: offline render through the synthesiser core (no FMOD), for listening and A/B checks.
-//   cesrender <pack.ces> <out.wav> [scenario|ab] [solo=engine|exhaust] [param=value ...]
+﻿// cesrender: offline render through the synthesiser core (no FMOD), for listening and A/B checks.
+//   cesrender <pack.ces> <out.wav> [scenario|hold|ab] [solo=engine|exhaust] [param=value ...]
 // scenario: 24 s drive (idle, full-load run to the top, off-load coast, half-load, hold, coast).
+// hold:     3 s each at RPM Ratio 0.25, 0.4, 0.6, 0.8 and 1.0, on-load, then the same off-load (30 s).
 // ab:       the on-load recording, 1 s of silence, then the synthesiser driven by that recording's own
 //           pitch curve at full load (left channel is what tools/abfft.py compares).
 // Params: any ces::Params field by name, e.g. crossfade=0.3 loopWindow=8 blendEnd=0.4 offLoadDb=-3 idleRatio=0.12.
@@ -31,7 +32,7 @@ static bool SetParam(ces::Params& p, const char* kv)
 
 int main(int argc, char** argv)
 {
-    if (argc < 3) { std::printf("usage: cesrender <pack.ces> <out.wav> [scenario|ab] [solo=engine|exhaust] [param=value ...]\n"); return 2; }
+    if (argc < 3) { std::printf("usage: cesrender <pack.ces> <out.wav> [scenario|hold|ab] [solo=engine|exhaust] [param=value ...]\n"); return 2; }
     FILE* f = std::fopen(argv[1], "rb");
     if (!f) { std::printf("cannot open %s\n", argv[1]); return 1; }
     std::vector<uint8_t> bytes;
@@ -54,7 +55,7 @@ int main(int argc, char** argv)
     }
     for (int i = 3; i < argc; ++i)
     {
-        if (!std::strcmp(argv[i], "ab") || !std::strcmp(argv[i], "scenario")) continue;
+        if (!std::strcmp(argv[i], "ab") || !std::strcmp(argv[i], "scenario") || !std::strcmp(argv[i], "hold")) continue;
         if (!std::strncmp(argv[i], "solo=", 5)) { solo = !std::strcmp(argv[i] + 5, "exhaust") ? 1 : 0; continue; }
         if (!SetParam(prm, argv[i])) { std::printf("unknown argument %s\n", argv[i]); return 2; }
     }
@@ -70,12 +71,20 @@ int main(int argc, char** argv)
     synth.SetSampleRate(SR);
     synth.SetPack(pack);
     const ces::Sweep& A = P.layer[0].acc;
-    const double T = ab ? (double)A.x.size() / P.sampleRate : 24.0;
+    const double T = ab ? (double)A.x.size() / P.sampleRate : argc >= 4 && !std::strcmp(argv[3], "hold") ? 30.0 : 24.0;
     // scenario position u: 0.0 = idle, 1.0 = top of the recording, as an RPM Ratio
     const float idle = prm.idleRatio, top = 1.0f;
     auto toRatio = [&](float f) { return prm.idleRatio + (f - P.fIdle) / (P.fHi - P.fIdle) * (1 - prm.idleRatio); };
+    const bool hold = argc >= 4 && !std::strcmp(argv[3], "hold");
     auto scenario = [&](double t, float& rpm, float& load)
     {
+        if (hold)
+        {
+            // held RPM: 3 s each at 0.25, 0.4, 0.6, 0.8, 1.0, at full load, then the same off-load
+            static const float steps[] = { 0.25f, 0.4f, 0.6f, 0.8f, 1.0f };
+            int k = (int)(t / 3); load = k < 5 ? 1.0f : 0.0f; rpm = steps[std::min(4, k % 5)];
+            return;
+        }
         auto at = [&](float u) { return idle + u * (top - idle); };
         auto lerp = [](float a, float b, double u) { return a + (b - a) * (float)u; };
         if (t < 2) { rpm = at(0); load = 0.05f; }

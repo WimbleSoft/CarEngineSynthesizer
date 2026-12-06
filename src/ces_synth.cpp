@@ -6,7 +6,7 @@
 namespace ces
 {
 static const float kPi = 3.14159265f;
-static const float kMinLoopSec = 0.2f;
+static const float kMinLoopSec = 0.2f; // shuffle pool half-width, in seconds of grains
 static float DbToGain(float db) { return db <= -80.0f ? 0.0f : std::pow(10.0f, db / 20.0f); }
 static float Clamp01(float v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
 
@@ -23,10 +23,26 @@ void Synth::Reset()
     for (LayerState& L : ls_) L.Clear();
 }
 
-// Picks the next grain of a sweep for firing frequency fr. Plays the recording in order while the target
-// moves with it; drift of more than W grains is corrected by skipping, more than 2W+1 by a jump. A held target
-// (or the end of the sweep) loops back to a grain at least W grains back, within 2W of the target, whose start
-// looks like the natural successor: one of the closest matches, varied, so the loop has no fixed period.
+// Picks the next grain of a sweep for firing frequency fr.
+// Moving target: plays the recording in order while the target moves with it; drift of more than W grains is
+// corrected by skipping, more than 2W+1 by a jump.
+// Held target (playback has caught up with it, or the sweep has ended): every grain is drawn at random from the
+// grains within W of the target, among the few whose start looks most like the natural successor of the grain
+// just played, and never one of the last few played. Engine cycles of one speed are alike, so the shuffle
+// sounds like a steady engine without the period of a loop.
+static double StartMatch(const Sweep& s, int j, int nat)
+{
+    long L = (long)(s.mark[j + 1] - s.mark[j]) / 3; double num = 0, e1 = 0, e2 = 0;
+    for (long k = -L / 2; k < L; k += 2)
+    {
+        long a = (long)s.mark[j] + k, c = (long)s.mark[nat] + k;
+        if (a < 0 || c < 0 || a >= (long)s.x.size() || c >= (long)s.x.size()) continue;
+        float xa = s.At(a), xc = s.At(c);
+        num += xa * xc; e1 += xa * xa; e2 += xc * xc;
+    }
+    return num / (std::sqrt(e1 * e2) + 1e-12);
+}
+
 int Synth::Walker::Pick(const Sweep& s, float fr, int W)
 {
     const int N = (int)s.key.size(), last = N - 2; // last playable grain (grain i needs mark i+1)
@@ -34,40 +50,43 @@ int Synth::Walker::Pick(const Sweep& s, float fr, int W)
     for (int i = 0; i < N; ++i) { float d = std::fabs(s.key[i] - fr); if (d < bd) { bd = d; b = i; } }
     b = std::min(b, last);
     if (idx > last) idx = last;
-    if (idx < 0) idx = b;
+    if (idx < 0) { idx = b; held = false; }
     else
     {
-        int d = b - (idx + 1);
-        if (d > 2 * W + 1 || d < -3 * W) idx = b;
-        else if (d > W) idx += 2; // behind by more than the loop window: catch up by skipping
-        else if (d < -W || idx + 1 > last) // held target, or the end of the sweep: loop back
+        const int d = b - (idx + 1);
+        if (d > 2 * W + 1 || d < -3 * W) { idx = b; held = false; }
+        else if (d > W) { idx += 2; held = false; } // behind: catch up by skipping
+        else
         {
-            int nat = std::min(last, idx + 1), best = std::max(0, b - W); double bc = -1e30;
-            int cand[64]; double ccs[64]; int nc = 0;
-            for (int j = std::max(0, b - 2 * W); j <= std::min(b, nat - W) && nc < 64; ++j) // the loop is at least W grains
+            if (d < 0 || idx + 1 > last) held = true; // caught up with the target, or at the end of the sweep
+            if (!held) idx += 1;
+            else
             {
-                long L = (long)(s.mark[j + 1] - s.mark[j]) / 3; double num = 0, e1 = 0, e2 = 0;
-                for (long k = -L / 2; k < L; k += 2)
+                // rank the grains within W of the target by how well their start matches the natural successor
+                const int nat = std::min(last, idx + 1), lo = std::max(0, b - W), hi = std::min(last, b + W);
+                int cand[kMaxCand]; double ccs[kMaxCand]; int nc = 0;
+                for (int j = lo; j <= hi && nc < kMaxCand; ++j)
                 {
-                    long a = (long)s.mark[j] + k, c = (long)s.mark[nat] + k;
-                    if (a < 0 || c < 0 || a >= (long)s.x.size() || c >= (long)s.x.size()) continue;
-                    float xa = s.At(a), xc = s.At(c);
-                    num += xa * xc; e1 += xa * xa; e2 += xc * xc;
+                    bool recent = false;
+                    for (int r = 0; r < kRecent; ++r) recent |= recent_[r] == j;
+                    if (recent) continue;
+                    double cc = StartMatch(s, j, nat);
+                    int k = nc++;
+                    while (k > 0 && ccs[k - 1] < cc) { cand[k] = cand[k - 1]; ccs[k] = ccs[k - 1]; --k; }
+                    cand[k] = j; ccs[k] = cc;
                 }
-                double cc = num / (std::sqrt(e1 * e2) + 1e-12);
-                cand[nc] = j; ccs[nc++] = cc;
-                if (cc > bc) { bc = cc; best = j; }
+                if (nc > 0)
+                {
+                    rng = rng * 1664525u + 1013904223u;
+                    idx = cand[(rng >> 8) % (uint32_t)std::min(nc, kTop)];
+                }
+                else idx = b;
             }
-            // any candidate within 0.1 of the best match will do: pick one of them at random
-            int good[64], ng = 0;
-            for (int k = 0; k < nc; ++k) if (ccs[k] >= bc - 0.1) good[ng++] = cand[k];
-            rng = rng * 1664525u + 1013904223u;
-            if (ng > 0) best = good[(rng >> 8) % (uint32_t)ng];
-            idx = best;
         }
-        else idx += 1;
     }
     idx = std::max(0, std::min(last, idx));
+    for (int r = kRecent - 1; r > 0; --r) recent_[r] = recent_[r - 1];
+    recent_[0] = idx;
     return idx;
 }
 
@@ -146,8 +165,8 @@ void Synth::Process(float* out, int frames, int channels, const Params& p)
         const float gOff0 = std::cos(x * 0.5f * kPi) * lvl * DbToGain(p.offLoadDb);
         const long long t0 = clock_ + c0, t1 = t0 + len;
         const double est = pk->cylinders * outSR / fr; // nominal grain length in output samples
-        // a held RPM loops over at least kMinLoopSec of grains: at high RPM grains are short, and a loop of
-        // two or three of them repeats fast enough to be heard as a loop
+        // a held RPM shuffles grains from at least kMinLoopSec either side of the target: at high RPM grains
+        // are short, and a pool of a few of them is heard as a loop
         const int Wl = std::max(W, (int)std::ceil(kMinLoopSec * fr / pk->cylinders));
 
         for (int li = 0; li < 2; ++li)
