@@ -6,6 +6,7 @@
 namespace ces
 {
 static const float kPi = 3.14159265f;
+static const float kMinLoopSec = 0.2f;
 static float DbToGain(float db) { return db <= -80.0f ? 0.0f : std::pow(10.0f, db / 20.0f); }
 static float Clamp01(float v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
 
@@ -23,23 +24,27 @@ void Synth::Reset()
 }
 
 // Picks the next grain of a sweep for firing frequency fr. Plays the recording in order while the target
-// moves with it; small drift is corrected by skipping one grain, large drift by a jump; a held target
-// loops back over the last 2W+1 grains to the grain whose start looks most like the natural successor.
+// moves with it; drift of more than W grains is corrected by skipping, more than 2W+1 by a jump. A held target
+// (or the end of the sweep) loops back to a grain at least W grains back, within 2W of the target, whose start
+// looks like the natural successor: one of the closest matches, varied, so the loop has no fixed period.
 int Synth::Walker::Pick(const Sweep& s, float fr, int W)
 {
     const int N = (int)s.key.size(), last = N - 2; // last playable grain (grain i needs mark i+1)
     int b = 0; float bd = 1e30f;
     for (int i = 0; i < N; ++i) { float d = std::fabs(s.key[i] - fr); if (d < bd) { bd = d; b = i; } }
+    b = std::min(b, last);
+    if (idx > last) idx = last;
     if (idx < 0) idx = b;
     else
     {
         int d = b - (idx + 1);
-        if (d > W || d < -3 * W) idx = b;
-        else if (d >= 2) idx += 2;
-        else if (d < -W)
+        if (d > 2 * W + 1 || d < -3 * W) idx = b;
+        else if (d > W) idx += 2; // behind by more than the loop window: catch up by skipping
+        else if (d < -W || idx + 1 > last) // held target, or the end of the sweep: loop back
         {
-            int nat = std::min(last, idx + 1), best = b - W; double bc = -1e30;
-            for (int j = std::max(0, b - 2 * W); j <= b && j < nat; ++j)
+            int nat = std::min(last, idx + 1), best = std::max(0, b - W); double bc = -1e30;
+            int cand[64]; double ccs[64]; int nc = 0;
+            for (int j = std::max(0, b - 2 * W); j <= std::min(b, nat - W) && nc < 64; ++j) // the loop is at least W grains
             {
                 long L = (long)(s.mark[j + 1] - s.mark[j]) / 3; double num = 0, e1 = 0, e2 = 0;
                 for (long k = -L / 2; k < L; k += 2)
@@ -50,13 +55,20 @@ int Synth::Walker::Pick(const Sweep& s, float fr, int W)
                     num += xa * xc; e1 += xa * xa; e2 += xc * xc;
                 }
                 double cc = num / (std::sqrt(e1 * e2) + 1e-12);
+                cand[nc] = j; ccs[nc++] = cc;
                 if (cc > bc) { bc = cc; best = j; }
             }
+            // any candidate within 0.1 of the best match will do: pick one of them at random
+            int good[64], ng = 0;
+            for (int k = 0; k < nc; ++k) if (ccs[k] >= bc - 0.1) good[ng++] = cand[k];
+            rng = rng * 1664525u + 1013904223u;
+            if (ng > 0) best = good[(rng >> 8) % (uint32_t)ng];
             idx = best;
         }
         else idx += 1;
     }
-    return std::max(0, std::min(last, idx));
+    idx = std::max(0, std::min(last, idx));
+    return idx;
 }
 
 void Synth::AddGrain(LayerState& L, const Sweep& s, int gi, long long start, double dlen, int F, float gain)
@@ -134,6 +146,9 @@ void Synth::Process(float* out, int frames, int channels, const Params& p)
         const float gOff0 = std::cos(x * 0.5f * kPi) * lvl * DbToGain(p.offLoadDb);
         const long long t0 = clock_ + c0, t1 = t0 + len;
         const double est = pk->cylinders * outSR / fr; // nominal grain length in output samples
+        // a held RPM loops over at least kMinLoopSec of grains: at high RPM grains are short, and a loop of
+        // two or three of them repeats fast enough to be heard as a loop
+        const int Wl = std::max(W, (int)std::ceil(kMinLoopSec * fr / pk->cylinders));
 
         for (int li = 0; li < 2; ++li)
         {
@@ -149,7 +164,7 @@ void Synth::Process(float* out, int frames, int channels, const Params& p)
             {
                 if (L.nextAt - 0.75 * xf * est - 2 >= (double)t1) break; // cheap check before picking
                 Walker wa = L.wa, wd = L.wd;
-                const int ga = wa.Pick(Ly.acc, fr, W), gd = wd.Pick(Ly.dec, fr, W);
+                const int ga = wa.Pick(Ly.acc, fr, Wl), gd = wd.Pick(Ly.dec, fr, Wl);
                 double dlen = ((double)Ly.acc.mark[ga + 1] - (double)Ly.acc.mark[ga]) * Ly.acc.key[ga] / fr * outSR / packSR;
                 if (dlen < 16) dlen = est;
                 const int F = std::max(8, (int)(xf * dlen));

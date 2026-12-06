@@ -59,6 +59,7 @@ private:
     struct Walker
     {
         int idx = -1;
+        uint32_t rng = 0x9E3779B9u; // varies the loop-back choice so a held RPM does not repeat one fixed cycle
         int Pick(const Sweep& s, float fr, int W);
     };
     struct LayerState
