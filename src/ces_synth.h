@@ -58,13 +58,14 @@ private:
     };
     struct Walker
     {
-        static constexpr int kMaxCand = 64, kTop = 4, kRecent = 3;
+        static constexpr int kMaxCand = 64, kTop = 5, kRecent = 4;
         int idx = -1;
         bool held = false;           // the target holds: grains are shuffled instead of played in order
-        int recent_[kRecent] = { -1, -1, -1 };
+        int recent_[kRecent] = { -1, -1, -1, -1 };
+        int anchor = 0, adv = 0;     // held: the target grain last seen, and how many picks in a row it moved up
         uint32_t rng = 0x9E3779B9u;  // drives the shuffle
         long off = 0;                // source offset of the current grain from its mark (phase alignment)
-        int Pick(const Sweep& s, float fr, int W, int cylinders);
+        int Pick(const Sweep& s, float fr, int W, int pool, int cylinders);
     };
     struct LayerState
     {

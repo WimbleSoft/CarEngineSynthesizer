@@ -24,7 +24,7 @@ At run time the synthesiser works like this:
 - **Grain choice.**
   - While the RPM moves along the recording, the recording plays in order.
   - Small drift is corrected by skipping one grain, and a large jump goes straight to the target.
-  - While the RPM holds, the grains are shuffled: each one is drawn at random from the grains within at least 0.2 s of the target, among the four whose start best matches the grain just played, and never one of the last three. Each drawn grain is slid by up to half a firing period to line up with the grain it follows, so the crossfade joins like with like. Engine cycles at one speed are alike, so this sounds steady without the period of a loop.
+  - While the RPM holds, the grains are shuffled: each one is drawn at random from the grains within at least 0.2 s, and at least six grains, of the target, among the five whose start best matches the grain just played, and never one of the last four. Each drawn grain is slid by up to half a firing period to line up with the grain it follows, so the crossfade joins like with like. Engine cycles at one speed are alike, so this sounds steady without the period of a loop.
 - **Load.** Load drives the crossfade between the off-load and on-load sweeps, with equal power over a narrow band, 0.08–0.25 by default. Above that band only the on-load sweep plays, and partial load sounds like a quieter on-load. Two sweeps at full level together comb-filter.
 - **Idle.** Near idle, the idle loop takes over, pitched to the RPM.
 - **Level.** Every grain is level-normalised, and the level rises with RPM.
@@ -94,7 +94,7 @@ The plugin uses the bank's copy of the engine pack. Instances that use the same 
 | Load Smoothing | 0–2000 ms | 150 | Load follower time constant |
 | RPM Smoothing | 0–1000 ms | 30 | RPM follower time constant |
 | Crossfade | 0.05–0.5 | 0.25 | Grain crossfade, as a fraction of a grain |
-| Loop Window | 1–16 | 2 | How many grains playback may drift before it skips or loops back; a held RPM shuffles grains from at least 0.2 s either side |
+| Loop Window | 1–16 | 2 | How many grains playback may drift before it skips or loops back; a held RPM shuffles grains from a larger pool |
 | RPM Level Range | 0–30 dB | 10 | Level rise from idle to the top of the sweeps |
 | Idle Fade Start / Width | ratio | 0.02 / 0.07 | Where above Idle Ratio the idle loop fades out, and over what range |
 | Idle Level | −40–12 dB | 0 | Idle loop level |
@@ -104,7 +104,7 @@ The plugin uses the bank's copy of the engine pack. Instances that use the same 
 
 ## Offline checks
 
-Render the 24 s drive scenario (or `hold` instead of `scenario`: 3 s each at five held RPM Ratios, on-load then off-load):
+Render the 24 s drive scenario (or `hold` instead of `scenario`: 3 s each at idle and five held RPM Ratios, on-load then off-load):
 
 ```
 build\cesrender.exe pack.ces out.wav scenario

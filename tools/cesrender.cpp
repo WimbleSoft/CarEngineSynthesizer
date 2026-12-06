@@ -1,7 +1,7 @@
-﻿// cesrender: offline render through the synthesiser core (no FMOD), for listening and A/B checks.
+// cesrender: offline render through the synthesiser core (no FMOD), for listening and A/B checks.
 //   cesrender <pack.ces> <out.wav> [scenario|hold|ab] [solo=engine|exhaust] [param=value ...]
 // scenario: 24 s drive (idle, full-load run to the top, off-load coast, half-load, hold, coast).
-// hold:     3 s each at RPM Ratio 0.25, 0.4, 0.6, 0.8 and 1.0, on-load, then the same off-load (30 s).
+// hold:     3 s each at idle and at RPM Ratio 0.25, 0.4, 0.6, 0.8 and 1.0, on-load, then the same off-load (36 s).
 // ab:       the on-load recording, 1 s of silence, then the synthesiser driven by that recording's own
 //           pitch curve at full load (left channel is what tools/abfft.py compares).
 // Params: any ces::Params field by name, e.g. crossfade=0.3 loopWindow=8 blendEnd=0.4 offLoadDb=-3 idleRatio=0.12.
@@ -71,7 +71,7 @@ int main(int argc, char** argv)
     synth.SetSampleRate(SR);
     synth.SetPack(pack);
     const ces::Sweep& A = P.layer[0].acc;
-    const double T = ab ? (double)A.x.size() / P.sampleRate : argc >= 4 && !std::strcmp(argv[3], "hold") ? 30.0 : 24.0;
+    const double T = ab ? (double)A.x.size() / P.sampleRate : argc >= 4 && !std::strcmp(argv[3], "hold") ? 36.0 : 24.0;
     // scenario position u: 0.0 = idle, 1.0 = top of the recording, as an RPM Ratio
     const float idle = prm.idleRatio, top = 1.0f;
     auto toRatio = [&](float f) { return prm.idleRatio + (f - P.fIdle) / (P.fHi - P.fIdle) * (1 - prm.idleRatio); };
@@ -80,9 +80,9 @@ int main(int argc, char** argv)
     {
         if (hold)
         {
-            // held RPM: 3 s each at 0.25, 0.4, 0.6, 0.8, 1.0, at full load, then the same off-load
-            static const float steps[] = { 0.25f, 0.4f, 0.6f, 0.8f, 1.0f };
-            int k = (int)(t / 3); load = k < 5 ? 1.0f : 0.0f; rpm = steps[std::min(4, k % 5)];
+            // held RPM: 3 s each at idle, 0.25, 0.4, 0.6, 0.8, 1.0, at full load, then the same off-load
+            const float steps[] = { idle, 0.25f, 0.4f, 0.6f, 0.8f, 1.0f };
+            int k = (int)(t / 3); load = k < 6 ? 1.0f : 0.0f; rpm = steps[k % 6];
             return;
         }
         auto at = [&](float u) { return idle + u * (top - idle); };

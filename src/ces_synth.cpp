@@ -7,6 +7,7 @@ namespace ces
 {
 static const float kPi = 3.14159265f;
 static const float kMinLoopSec = 0.2f; // shuffle pool half-width, in seconds of grains
+static const int kMinPool = 6;          // and in grains
 static float DbToGain(float db) { return db <= -80.0f ? 0.0f : std::pow(10.0f, db / 20.0f); }
 static float Clamp01(float v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
 
@@ -43,7 +44,7 @@ static double StartMatch(const Sweep& s, int j, long shift, long ref, int step =
     return num / (std::sqrt(e1 * e2) + 1e-12);
 }
 
-int Synth::Walker::Pick(const Sweep& s, float fr, int W, int cylinders)
+int Synth::Walker::Pick(const Sweep& s, float fr, int W, int pool, int cylinders)
 {
     const int N = (int)s.key.size(), last = N - 2; // last playable grain (grain i needs mark i+1)
     int b = 0; float bd = 1e30f;
@@ -54,16 +55,28 @@ int Synth::Walker::Pick(const Sweep& s, float fr, int W, int cylinders)
     else
     {
         const int d = b - (idx + 1);
-        if (d > 2 * W + 1 || d < -3 * W) { idx = b; held = false; off = 0; }
-        else if (d > W) { idx += 2; held = false; } // behind: catch up by skipping
-        else
+        if (held)
         {
-            if (d < 0 || idx + 1 > last) held = true; // caught up with the target, or at the end of the sweep
-            if (!held) idx += 1;
-            else
+            // the shuffle goes on while the target stays or drifts; a target that keeps moving up the sweep
+            // (three grains in a row) or leaves the pool goes back to playing the recording in order
+            adv = b > anchor ? adv + 1 : 0;
+            if (adv >= 3 || std::abs(b - anchor) > pool) { held = false; adv = 0; idx = b; off = 0; }
+            else anchor = b;
+        }
+        else if (d > 2 * W + 1 || d < -3 * W) { idx = b; off = 0; }
+        else if (d > W) idx += 2; // behind: catch up by skipping
+        else if (d < 0 || idx + 1 > last) { held = true; anchor = b; adv = 0; } // caught up with the target, or at the end of the sweep
+        else idx += 1;
+        if (held)
+        {
             {
-                // rank the grains within W of the target by how well their start matches the natural successor
-                const int nat = std::min(last, idx + 1), lo = std::max(0, b - W), hi = std::min(last, b + W);
+                // rank the grains of the pool, 'pool' either side of the target (shifted inwards at the ends of
+                // the sweep so that it stays as large), by how well their start matches the natural successor
+                const int nat = std::min(last, idx + 1);
+                int lo = b - pool, hi = b + pool;
+                if (lo < 0) { hi -= lo; lo = 0; }
+                if (hi > last) { lo -= hi - last; hi = last; }
+                lo = std::max(0, lo);
                 const long ref = (long)s.mark[nat] + off; // where playback would continue by itself
                 int cand[kMaxCand]; double ccs[kMaxCand]; int nc = 0;
                 for (int j = lo; j <= hi && nc < kMaxCand; ++j)
@@ -184,9 +197,9 @@ void Synth::Process(float* out, int frames, int channels, const Params& p)
         const float gOff0 = std::cos(x * 0.5f * kPi) * lvl * DbToGain(p.offLoadDb);
         const long long t0 = clock_ + c0, t1 = t0 + len;
         const double est = pk->cylinders * outSR / fr; // nominal grain length in output samples
-        // a held RPM shuffles grains from at least kMinLoopSec either side of the target: at high RPM grains
-        // are short, and a pool of a few of them is heard as a loop
-        const int Wl = std::max(W, (int)std::ceil(kMinLoopSec * fr / pk->cylinders));
+// a held RPM shuffles grains from at least kMinLoopSec, and at least kMinPool grains, either side of the
+        // target: a pool of a few grains is heard as a loop, at low RPM (long grains) as much as at high RPM
+        const int pool = std::max(std::max(W, kMinPool), (int)std::ceil(kMinLoopSec * fr / pk->cylinders));
 
         for (int li = 0; li < 2; ++li)
         {
@@ -202,7 +215,7 @@ void Synth::Process(float* out, int frames, int channels, const Params& p)
             {
                 if (L.nextAt - 0.75 * xf * est - 2 >= (double)t1) break; // cheap check before picking
                 Walker wa = L.wa, wd = L.wd;
-                const int ga = wa.Pick(Ly.acc, fr, Wl, (int)pk->cylinders), gd = wd.Pick(Ly.dec, fr, Wl, (int)pk->cylinders);
+                const int ga = wa.Pick(Ly.acc, fr, W, pool, (int)pk->cylinders), gd = wd.Pick(Ly.dec, fr, W, pool, (int)pk->cylinders);
                 double dlen = ((double)Ly.acc.mark[ga + 1] - (double)Ly.acc.mark[ga]) * Ly.acc.key[ga] / fr * outSR / packSR;
                 if (dlen < 16) dlen = est;
                 const int F = std::max(8, (int)(xf * dlen));
