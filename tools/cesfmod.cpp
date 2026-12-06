@@ -34,11 +34,11 @@ int main(int argc, char** argv)
     {
         const FMOD_DSP_PARAMETER_DESC* p = desc->paramdesc[i];
         std::printf("  [%2d] %-16s %s\n", i, p->name, p->label);
-        if (!std::strcmp(p->name, "RPM")) iRpm = i;
+        if (!std::strcmp(p->name, "RPM Ratio")) iRpm = i;
         if (!std::strcmp(p->name, "Load")) iLoad = i;
         if (!std::strcmp(p->name, "Engine Data")) iData = i;
     }
-    if (iRpm < 0 || iLoad < 0 || iData < 0) { std::printf("missing RPM, Load or Engine Data\n"); return 1; }
+    if (iRpm < 0 || iLoad < 0 || iData < 0) { std::printf("missing RPM Ratio, Load or Engine Data\n"); return 1; }
     FMOD::DSP* dsp = nullptr;
     CHECK(sys->createDSPByPlugin(handle, &dsp));
     CHECK(dsp->setParameterData(iData, data.data(), (unsigned int)data.size()));
@@ -53,7 +53,7 @@ int main(int argc, char** argv)
     ces::Pack pack;
     std::string err;
     if (!ces::ReadPack(data.data(), data.size(), pack, &err)) { std::printf("pack: %s\n", err.c_str()); return 1; }
-    const float idle = pack.IdleRpm(), top = pack.FiringToRpm(pack.fHi);
+    const float idle = 0.1f, top = 1.0f; // RPM Ratio: default Idle Ratio .. redline (top of the recording)
     const float dt = 1024.0f / 48000.0f;
     int updates = 0;
     for (float t = 0; t < 24.0f; t += dt, ++updates)

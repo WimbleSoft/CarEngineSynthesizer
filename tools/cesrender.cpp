@@ -3,7 +3,7 @@
 // scenario: 24 s drive (idle, full-load run to the top, off-load coast, half-load, hold, coast).
 // ab:       the on-load recording, 1 s of silence, then the synthesiser driven by that recording's own
 //           pitch curve at full load (left channel is what tools/abfft.py compares).
-// Params: any ces::Params field by name, e.g. crossfade=0.3 loopWindow=8 blendEnd=0.4 offLoadDb=-3.
+// Params: any ces::Params field by name, e.g. crossfade=0.3 loopWindow=8 blendEnd=0.4 offLoadDb=-3 idleRatio=0.12.
 #include "../src/ces_analysis.h"
 #include "../src/ces_synth.h"
 #include <algorithm>
@@ -18,7 +18,7 @@ static bool SetParam(ces::Params& p, const char* kv)
     if (!eq) return false;
     std::string k(kv, eq - kv); float v = (float)std::atof(eq + 1);
     struct { const char* n; float* f; } map[] = {
-        { "rpm", &p.rpm }, { "load", &p.load }, { "volumeDb", &p.volumeDb }, { "balance", &p.balance }, { "width", &p.width },
+        { "rpmRatio", &p.rpmRatio }, { "idleRatio", &p.idleRatio }, { "load", &p.load }, { "volumeDb", &p.volumeDb }, { "balance", &p.balance }, { "width", &p.width },
         { "blendStart", &p.blendStart }, { "blendEnd", &p.blendEnd }, { "partialLevel", &p.partialLevel }, { "fullLoadAt", &p.fullLoadAt },
         { "offLoadDb", &p.offLoadDb }, { "loadSmoothMs", &p.loadSmoothMs }, { "rpmSmoothMs", &p.rpmSmoothMs }, { "crossfade", &p.crossfade },
         { "rpmLevelRangeDb", &p.rpmLevelRangeDb }, { "idleFadeStart", &p.idleFadeStart }, { "idleFadeWidth", &p.idleFadeWidth },
@@ -71,8 +71,9 @@ int main(int argc, char** argv)
     synth.SetPack(pack);
     const ces::Sweep& A = P.layer[0].acc;
     const double T = ab ? (double)A.x.size() / P.sampleRate : 24.0;
-    const float idle = P.IdleRpm(), top = P.FiringToRpm(P.fHi);
-    // scenario rpm as a fraction of idle..top of the recording (0.0 = idle, 1.0 = top)
+    // scenario position u: 0.0 = idle, 1.0 = top of the recording, as an RPM Ratio
+    const float idle = prm.idleRatio, top = 1.0f;
+    auto toRatio = [&](float f) { return prm.idleRatio + (f - P.fIdle) / (P.fHi - P.fIdle) * (1 - prm.idleRatio); };
     auto scenario = [&](double t, float& rpm, float& load)
     {
         auto at = [&](float u) { return idle + u * (top - idle); };
@@ -93,7 +94,7 @@ int main(int argc, char** argv)
         if (j > 0) --j;
         if (j + 1 >= A.mark.size()) j = A.mark.size() - 2;
         float u = (float)std::min(1.0, std::max(0.0, (p - A.mark[j]) / ((double)A.mark[j + 1] - A.mark[j])));
-        return P.FiringToRpm(A.key[j] + (A.key[j + 1] - A.key[j]) * u);
+        return A.key[j] + (A.key[j + 1] - A.key[j]) * u;
     };
 
     const size_t total = (size_t)(T * SR);
@@ -105,10 +106,10 @@ int main(int argc, char** argv)
         {
             // grains are committed up to half a crossfade ahead of the block, so read the curve there
             // (the prototype read it at each grain's own start)
-            float f0 = P.RpmToFiring(replay(t));
-            prm.rpm = replay(t + (0.5 * prm.crossfade * P.cylinders / f0) + BLOCK * 0.5 / SR);
+            float f0 = replay(t);
+            prm.rpmRatio = toRatio(replay(t + (0.5 * prm.crossfade * P.cylinders / f0) + BLOCK * 0.5 / SR));
         }
-        else scenario(t, prm.rpm, prm.load);
+        else scenario(t, prm.rpmRatio, prm.load);
         int n = (int)std::min<size_t>(BLOCK, total - at);
         synth.Process(blk.data(), n, 2, prm);
         for (int k = 0; k < n; ++k) { L[at + k] = blk[2 * k]; R[at + k] = blk[2 * k + 1]; }

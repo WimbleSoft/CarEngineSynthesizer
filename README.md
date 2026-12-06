@@ -1,6 +1,6 @@
 # CarEngineSynthesizer
 
-A granular car engine for FMOD, driven by **RPM** and **Load**. It is built from six recordings of one engine: an on-load sweep, an off-load sweep and an idle, each for the engine and for the exhaust. This is the same kind of material racing and open-world games record in motion.
+A granular car engine for FMOD, driven by **RPM Ratio** (rpm / redline) and **Load**. It is built from six recordings of one engine: an on-load sweep, an off-load sweep and an idle, each for the engine and for the exhaust. This is the same kind of material racing and open-world games record in motion.
 
 It has three parts:
 
@@ -29,7 +29,7 @@ At run time the synthesiser works like this:
 - **Idle.** Near idle, the idle loop takes over, pitched to the RPM.
 - **Level.** Every grain is level-normalised, and the level rises with RPM.
 
-RPM is the real engine speed, and the firing frequency is RPM × cylinders / 120. `cespack` prints the RPM range the recordings cover. If the car revs beyond that range, the top grains are pitched up, so map the game's RPM with an automation curve if that sounds wrong.
+**RPM Ratio** is the engine speed as a fraction of the car's redline (rpm / redline). Recordings rarely cover a car's whole rev range, so the plugin spreads the ratio over the recording instead: **Idle Ratio** (idle rpm / redline, 0.1 by default) plays the recording's idle, and 1 plays the top of the recording. Above 1 (up to 1.25, the limiter) the top grains are pitched up. The game sends rpm / redline, or an automation curve divides the game's RPM by the redline.
 
 ## Build (Windows, MSVC)
 
@@ -64,7 +64,7 @@ build\cespack.exe <folder> <cylinders> <out.ces> [name]
 
 1. Copy `build\fmod_carengine.dll` and `plugin\wimblesoft_carengine.plugin.js` into a Studio plug-ins folder. That is either the project's `Plugins` folder, or a folder set in *Preferences > Plug-ins*. Restart Studio.
 2. In an event, add a plug-in instrument, **Wimblesoft CarEngine**, and drop the `.ces` file on **Engine Data**.
-3. Automate **RPM** and **Load** from event parameters.
+3. Automate **RPM Ratio** and **Load** from event parameters, and set **Idle Ratio** to the car's idle rpm / redline.
 
 **Building banks.** In our tests the command-line `fmodstudiocl -build` refused every plug-in instrument, FMOD's own plug-ins included. Build banks that use this plugin from the Studio GUI.
 
@@ -81,7 +81,8 @@ The plugin uses the bank's copy of the engine pack. Instances that use the same 
 
 | Name | Range | Default | Meaning |
 |---|---|---|---|
-| RPM | 0–12000 | 800 | Engine speed |
+| RPM Ratio | 0–1.25 | 0.1 | Engine speed / redline; 1 = top of the recording |
+| Idle Ratio | 0–0.5 | 0.1 | RPM Ratio at idle (idle rpm / redline); plays the recording's idle |
 | Load | 0–1 | 0 | 0 is closed throttle (off-load sweep), 1 is full load (on-load sweep) |
 | Volume | −80–10 dB | 0 | Output level |
 | Balance | −1–1 | 0 | −1 is engine only, +1 is exhaust only |
@@ -95,7 +96,7 @@ The plugin uses the bank's copy of the engine pack. Instances that use the same 
 | Crossfade | 0.05–0.5 | 0.25 | Grain crossfade, as a fraction of a grain |
 | Loop Window | 1–16 | 2 | How many grains playback may drift before it skips or loops back |
 | RPM Level Range | 0–30 dB | 10 | Level rise from idle to the top of the sweeps |
-| Idle Fade Start / Width | rpm | 100 / 400 | Where above the pack's idle RPM the idle loop fades out, and over what range |
+| Idle Fade Start / Width | ratio | 0.02 / 0.07 | Where above Idle Ratio the idle loop fades out, and over what range |
 | Idle Level | −40–12 dB | 0 | Idle loop level |
 | Pitch | ±1200 cents | 0 | Pitch offset |
 | Grain Normalize | on/off | on | Level-normalise every grain |

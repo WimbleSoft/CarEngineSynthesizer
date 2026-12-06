@@ -13,7 +13,8 @@ namespace ces
 {
 struct Params
 {
-    float rpm = 800;              // engine rpm; firing frequency = rpm * cylinders / 120
+    float rpmRatio = 0.1f;        // engine speed as a fraction of the redline: rpm / redline. 1 = top of the recording
+    float idleRatio = 0.1f;       // rpmRatio at idle (idle rpm / redline); maps to the recording's idle
     float load = 0;               // 0 = closed throttle (off-load sweep), 1 = full load (on-load sweep)
     float volumeDb = 0;
     float balance = 0;            // -1 engine only .. 0 both .. +1 exhaust only
@@ -28,8 +29,8 @@ struct Params
     float crossfade = 0.25f;      // grain crossfade, fraction of a grain
     int loopWindow = 2;           // grains; how far the player may drift before it skips or loops back
     float rpmLevelRangeDb = 10;   // level rises by this much from idle to the top of the sweeps
-    float idleFadeStart = 100;    // rpm above the pack's idle rpm where the idle loop starts fading out
-    float idleFadeWidth = 400;    // rpm over which it fades out
+    float idleFadeStart = 0.02f;  // rpmRatio above idleRatio where the idle loop starts fading out
+    float idleFadeWidth = 0.07f;  // rpmRatio range over which it fades out
     float idleLevelDb = 0;
     float pitchCents = 0;
     bool grainNormalize = true;   // per-grain level normalisation (off: the recording's own level changes)
@@ -45,7 +46,7 @@ public:
     void Reset();
     // Interleaved output, overwritten. Any channel count; channels beyond two stay silent.
     void Process(float* out, int frames, int channels, const Params& p);
-    float CurrentRpm() const { return smRpm_; }
+    float CurrentRpmRatio() const { return smRpm_; }
 
 private:
     static const int kChunk = 64, kMaxGrains = 24;

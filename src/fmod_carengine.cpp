@@ -18,7 +18,7 @@ enum
     P_RPM, P_LOAD, P_VOLUME, P_BALANCE, P_WIDTH,
     P_BLEND_START, P_BLEND_END, P_PARTIAL, P_FULL_AT, P_OFFLOAD_DB, P_LOAD_MS, P_RPM_MS,
     P_CROSSFADE, P_WINDOW, P_RPM_RANGE_DB, P_IDLE_START, P_IDLE_WIDTH, P_IDLE_DB, P_PITCH,
-    P_NORMALIZE, P_DATA,
+    P_NORMALIZE, P_IDLE_RATIO, P_DATA,
     P_COUNT
 };
 
@@ -110,7 +110,8 @@ FMOD_RESULT F_CALL SetFloat(FMOD_DSP_STATE* dsp, int index, float v)
     ces::Params& p = P(dsp);
     switch (index)
     {
-    case P_RPM: p.rpm = v; break;
+    case P_RPM: p.rpmRatio = v; break;
+    case P_IDLE_RATIO: p.idleRatio = v; break;
     case P_LOAD: p.load = v; break;
     case P_VOLUME: p.volumeDb = v; break;
     case P_BALANCE: p.balance = v; break;
@@ -139,7 +140,8 @@ FMOD_RESULT F_CALL GetFloat(FMOD_DSP_STATE* dsp, int index, float* v, char* str)
     const char* fmt = "%.2f";
     switch (index)
     {
-    case P_RPM: *v = p.rpm; fmt = "%.0f rpm"; break;
+    case P_RPM: *v = p.rpmRatio; fmt = "%.3f"; break;
+    case P_IDLE_RATIO: *v = p.idleRatio; fmt = "%.3f"; break;
     case P_LOAD: *v = p.load; break;
     case P_VOLUME: *v = p.volumeDb; fmt = "%.1f dB"; break;
     case P_BALANCE: *v = p.balance; break;
@@ -153,8 +155,8 @@ FMOD_RESULT F_CALL GetFloat(FMOD_DSP_STATE* dsp, int index, float* v, char* str)
     case P_RPM_MS: *v = p.rpmSmoothMs; fmt = "%.0f ms"; break;
     case P_CROSSFADE: *v = p.crossfade; break;
     case P_RPM_RANGE_DB: *v = p.rpmLevelRangeDb; fmt = "%.1f dB"; break;
-    case P_IDLE_START: *v = p.idleFadeStart; fmt = "%.0f rpm"; break;
-    case P_IDLE_WIDTH: *v = p.idleFadeWidth; fmt = "%.0f rpm"; break;
+    case P_IDLE_START: *v = p.idleFadeStart; fmt = "%.3f"; break;
+    case P_IDLE_WIDTH: *v = p.idleFadeWidth; fmt = "%.3f"; break;
     case P_IDLE_DB: *v = p.idleLevelDb; fmt = "%.1f dB"; break;
     case P_PITCH: *v = p.pitchCents; fmt = "%.0f ct"; break;
     default: return FMOD_ERR_INVALID_PARAM;
@@ -241,7 +243,7 @@ extern "C" F_EXPORT FMOD_DSP_DESCRIPTION* F_CALL FMODGetDSPDescription()
     if (init) return &desc;
     init = true;
 
-    FMOD_DSP_DECLARE_PARAMDESC_FLOAT(rpm, "RPM", "Engine speed. Firing frequency = RPM x cylinders / 120.", "rpm", 0, 12000, 800);
+    FMOD_DSP_DECLARE_PARAMDESC_FLOAT(rpm, "RPM Ratio", "Engine speed as a fraction of the redline (rpm / redline). 1 = top of the recording; above 1 the top grains are pitched up.", "", 0, 1.25f, 0.1f);
     FMOD_DSP_DECLARE_PARAMDESC_FLOAT(load, "Load", "Throttle load. 0 = closed throttle (off-load sweep), 1 = full load (on-load sweep).", "", 0, 1, 0);
     FMOD_DSP_DECLARE_PARAMDESC_FLOAT(volume, "Volume", "Output level.", "dB", -80, 10, 0);
     FMOD_DSP_DECLARE_PARAMDESC_FLOAT(balance, "Balance", "-1 engine only, 0 engine and exhaust, +1 exhaust only.", "", -1, 1, 0);
@@ -256,21 +258,22 @@ extern "C" F_EXPORT FMOD_DSP_DESCRIPTION* F_CALL FMODGetDSPDescription()
     FMOD_DSP_DECLARE_PARAMDESC_FLOAT(xfade, "Crossfade", "Grain crossfade as a fraction of a grain. Wider is smoother but echoes.", "", 0.05f, 0.5f, 0.25f);
     FMOD_DSP_DECLARE_PARAMDESC_INT(window, "Loop Window", "Grains the player may drift before it skips ahead or loops back while the RPM holds.", "grains", 1, 16, 2, false);
     FMOD_DSP_DECLARE_PARAMDESC_FLOAT(rangeDb, "RPM Level Range", "Level rise from idle to the top of the sweeps.", "dB", 0, 30, 10);
-    FMOD_DSP_DECLARE_PARAMDESC_FLOAT(idleStart, "Idle Fade Start", "RPM above the pack's idle RPM where the idle loop starts fading out.", "rpm", -500, 3000, 100);
-    FMOD_DSP_DECLARE_PARAMDESC_FLOAT(idleWidth, "Idle Fade Width", "RPM range over which the idle loop fades out.", "rpm", 50, 4000, 400);
+    FMOD_DSP_DECLARE_PARAMDESC_FLOAT(idleStart, "Idle Fade Start", "RPM Ratio above Idle Ratio where the idle loop starts fading out.", "", -0.1f, 0.5f, 0.02f);
+    FMOD_DSP_DECLARE_PARAMDESC_FLOAT(idleWidth, "Idle Fade Width", "RPM Ratio range over which the idle loop fades out.", "", 0.005f, 0.5f, 0.07f);
     FMOD_DSP_DECLARE_PARAMDESC_FLOAT(idleDb, "Idle Level", "Level of the idle loop.", "dB", -40, 12, 0);
     FMOD_DSP_DECLARE_PARAMDESC_FLOAT(pitch, "Pitch", "Pitch offset.", "cents", -1200, 1200, 0);
     static const char* onOff[2] = { "Off", "On" };
     FMOD_DSP_DECLARE_PARAMDESC_BOOL(normalize, "Grain Normalize", "Level-normalise every grain (off: keep the recording's own level changes).", onOff, true);
+    FMOD_DSP_DECLARE_PARAMDESC_FLOAT(idleRatio, "Idle Ratio", "RPM Ratio at idle (idle rpm / redline). It plays the recording's idle.", "", 0, 0.5f, 0.1f);
     FMOD_DSP_DECLARE_PARAMDESC_DATA(data, "Engine Data", "Engine pack (.ces) made with cespack.", FMOD_DSP_PARAMETER_DATA_TYPE_USER);
 
     FMOD_DSP_PARAMETER_DESC* list[P_COUNT] = { &rpm, &load, &volume, &balance, &width, &blendStart, &blendEnd, &partial, &fullAt,
-        &offDb, &loadMs, &rpmMs, &xfade, &window, &rangeDb, &idleStart, &idleWidth, &idleDb, &pitch, &normalize, &data };
+        &offDb, &loadMs, &rpmMs, &xfade, &window, &rangeDb, &idleStart, &idleWidth, &idleDb, &pitch, &normalize, &idleRatio, &data };
     for (int i = 0; i < P_COUNT; ++i) params[i] = list[i];
 
     desc.pluginsdkversion = FMOD_PLUGIN_SDK_VERSION;
     std::snprintf(desc.name, sizeof desc.name, "%s", "Wimblesoft CarEngine");
-    desc.version = 0x00010000;
+    desc.version = 0x00020000;
     desc.mode = FMOD_DSP_MODE_GENERATOR;
     desc.outchannels = 2;
     desc.create = Create;
