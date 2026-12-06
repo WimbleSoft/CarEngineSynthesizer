@@ -6,6 +6,7 @@
 #include "../src/ces_analysis.h"
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 
 static bool Load(const std::string& path, std::vector<float>& out, bool required)
 {
@@ -20,13 +21,17 @@ int main(int argc, char** argv)
 {
     if (argc < 4)
     {
-        std::printf("usage: cespack <folder> <cylinders> <out.ces> [name]\n");
+        std::printf("usage: cespack <folder> <cylinders> <out.ces> [name] [idle=<rpm>]\n"
+                    "idle=<rpm>: idle speed, for recordings without an idle take whose sweeps start below idle (in gear)\n");
         return 2;
     }
     std::string dir = argv[1];
     int cyl = std::atoi(argv[2]);
     if (cyl < 1 || cyl > 16) { std::printf("error: cylinders must be 1..16\n"); return 2; }
-    std::string name = argc >= 5 ? argv[4] : dir.substr(dir.find_last_of("/\\") + 1);
+    std::string name = dir.substr(dir.find_last_of("/\\") + 1);
+    float idleRpm = 0;
+    for (int i = 4; i < argc; ++i)
+        if (!std::strncmp(argv[i], "idle=", 5)) idleRpm = (float)std::atof(argv[i] + 5); else name = argv[i];
 
     ces::PackSources src;
     const char* layer[2] = { "ENGINE", "EXHAUST" };
@@ -43,6 +48,13 @@ int main(int argc, char** argv)
     bool ok = ces::BuildPack(src, cyl, name, pack, &log);
     std::printf("%s", log.c_str());
     if (!ok) { std::printf("error: analysis failed\n"); return 1; }
+    if (idleRpm > 0)
+    {
+        const float f = idleRpm * (float)cyl / 120.0f;
+        if (f < pack.fLo || f > 0.5f * (pack.fLo + pack.fHi)) { std::printf("error: idle=%.0f rpm is outside the lower half of the sweeps\n", idleRpm); return 1; }
+        pack.fIdle = f;
+        std::printf("idle set to %.0f rpm (%.1f Hz firing)\n", idleRpm, f);
+    }
     std::vector<uint8_t> bytes = ces::WritePack(pack);
     FILE* f = std::fopen(argv[3], "wb");
     if (!f || std::fwrite(bytes.data(), 1, bytes.size(), f) != bytes.size()) { std::printf("error: cannot write %s\n", argv[3]); if (f) std::fclose(f); return 1; }

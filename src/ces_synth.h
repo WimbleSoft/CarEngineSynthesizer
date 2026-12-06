@@ -64,6 +64,7 @@ private:
         int recent_[kRecent] = { -1, -1, -1, -1 };
         int anchor = 0, adv = 0;     // held: the target grain last seen, and how many picks in a row it moved up
         uint32_t rng = 0x9E3779B9u;  // drives the shuffle
+        int dir = 1, move = 0, still = 0, lastB = 0; // playing direction, the target's last move and grains since
         long off = 0;                // source offset of the current grain from its mark (phase alignment)
         int Pick(const Sweep& s, float fr, int W, int pool, int cylinders);
     };

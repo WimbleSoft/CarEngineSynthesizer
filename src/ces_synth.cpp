@@ -14,7 +14,11 @@ static float Clamp01(float v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
 // Gain of one grain. Normalising evens out the level along a sweep, but only by kMaxNormGain either way: the
 // quiet ends of a recording (a fading idle, a lead-in) are mostly noise and rumble, and raising them to the
 // level of the rest makes them hiss.
-static const float kMaxNormGain = 2.0f; // 6 dB
+static const int kNearPool = 3;         // grains either side of the target that the shuffle always may use
+static const float kPoolSpread = 0.04f; // further grains only if recorded within 4 % of the wanted speed
+static const float kMaxNormGain = 2.0f;  // 6 dB
+// A quiet off-load sweep is raised by at most this much more than the on-load sweep.
+static const float kMaxSweepGain = 4.0f; // 12 dB
 static float GrainGain(const Sweep& s, int i, bool normalize, float trim)
 {
     if (!normalize) return s.flatGain * trim;
@@ -35,9 +39,10 @@ void Synth::Reset()
 }
 
 // Picks the next grain of a sweep for firing frequency fr.
-// Moving target: plays the recording in order while the target moves with it; drift of more than W grains is
-// corrected by skipping, more than 2W+1 by a jump.
-// Held target (playback has caught up with it, or the sweep has ended): every grain is drawn at random from the
+// Moving target: follows it along the recording grain by grain, forwards or backwards (a rising speed on the
+// off-load sweep runs against the recording); drift of more than W grains is corrected by skipping, more than
+// 2W+1 by a jump.
+// Held target (it stands still behind the playback, or the sweep has ended): every grain is drawn at random from the
 // grains within W of the target, among the few whose start looks most like the natural successor of the grain
 // just played, and never one of the last few played. Engine cycles of one speed are alike, so the shuffle
 // sounds like a steady engine without the period of a loop.
@@ -61,69 +66,86 @@ int Synth::Walker::Pick(const Sweep& s, float fr, int W, int pool, int cylinders
     for (int i = 0; i < N; ++i) { float d = std::fabs(s.key[i] - fr); if (d < bd) { bd = d; b = i; } }
     b = std::min(b, last);
     if (idx > last) idx = last;
-    if (idx < 0) { idx = b; held = false; off = 0; }
+    if (idx < 0) { idx = b; held = false; off = 0; dir = 1; lastB = b; still = 0; }
     else
     {
-        const int d = b - (idx + 1);
+        // which way the target moves along the sweep, and for how many grains it has not moved
+        const int db = b - lastB; lastB = b;
+        if (db != 0) { move = db > 0 ? 1 : -1; still = 0; } else if (still < 1000) ++still;
+        const int prev = idx;
+        const long ref = (long)s.mark[std::min(last, idx + 1)] + off; // where playback would continue by itself
+        bool shuffle = false;
         if (held)
         {
-            // the shuffle goes on while the target stays or drifts; a target that keeps moving up the sweep
-            // (three grains in a row) or leaves the pool goes back to playing the recording in order
-            adv = b > anchor ? adv + 1 : 0;
-            if (adv >= 3 || std::abs(b - anchor) > pool) { held = false; adv = 0; idx = b; off = 0; }
-            else anchor = b;
+            // the shuffle goes on while the target stays or drifts; a target that keeps moving one way
+            // (three grains in a row) or leaves the pool goes back to following the recording
+            adv = db > 0 ? std::max(adv, 0) + 1 : db < 0 ? std::min(adv, 0) - 1 : 0;
+            if (adv >= 3 || adv <= -3 || std::abs(b - anchor) > pool) { held = false; dir = adv < 0 ? -1 : 1; adv = 0; idx = b; }
+            else { anchor = b; shuffle = true; }
         }
-        else if (d > 2 * W + 1 || d < -3 * W) { idx = b; off = 0; }
-        else if (d > W) idx += 2; // behind: catch up by skipping
-        else if (d < 0 || idx + 1 > last) { held = true; anchor = b; adv = 0; } // caught up with the target, or at the end of the sweep
-        else idx += 1;
-        if (held)
+        else
         {
+            // follow the target grain by grain, in whichever direction it moves: d is how far the target is
+            // ahead of the next grain in the playing direction
+            int d = dir > 0 ? b - (idx + 1) : (idx - 1) - b;
+            if (d < -2 && move == -dir && still <= 1) { dir = -dir; d = dir > 0 ? b - (idx + 1) : (idx - 1) - b; } // the target turned round
+            int next = idx;
+            if (d > 2 * W + 1 || d < -3 * W) next = b;      // far off: jump
+            else if (d > W) next = idx + 2 * dir;            // behind: catch up by skipping
+            else if (d >= -2) next = idx + dir;              // with the target, or a grain or two past it
+            else shuffle = true;                             // the target stands still behind us
+            if (!shuffle && (next < 0 || next > last)) shuffle = true; // the end of the sweep
+            if (shuffle) { held = true; anchor = b; adv = 0; } else idx = next;
+        }
+        if (shuffle)
+        {
+            // rank the grains of the pool, 'pool' either side of the target (shifted inwards at the ends of
+            // the sweep so that it stays as large), by how well their start matches the natural successor
+            int lo = b - pool, hi = b + pool;
+            if (lo < 0) { hi -= lo; lo = 0; }
+            if (hi > last) { lo -= hi - last; hi = last; }
+            lo = std::max(0, lo);
+            int cand[kMaxCand]; double ccs[kMaxCand]; int nc = 0;
+            for (int j = lo; j <= hi && nc < kMaxCand; ++j)
             {
-                // rank the grains of the pool, 'pool' either side of the target (shifted inwards at the ends of
-                // the sweep so that it stays as large), by how well their start matches the natural successor
-                const int nat = std::min(last, idx + 1);
-                int lo = b - pool, hi = b + pool;
-                if (lo < 0) { hi -= lo; lo = 0; }
-                if (hi > last) { lo -= hi - last; hi = last; }
-                lo = std::max(0, lo);
-                const long ref = (long)s.mark[nat] + off; // where playback would continue by itself
-                int cand[kMaxCand]; double ccs[kMaxCand]; int nc = 0;
-                for (int j = lo; j <= hi && nc < kMaxCand; ++j)
-                {
-                    bool recent = false;
-                    for (int r = 0; r < kRecent; ++r) recent |= recent_[r] == j;
-                    if (recent) continue;
-                    double cc = StartMatch(s, j, 0, ref);
-                    int k = nc++;
-                    while (k > 0 && ccs[k - 1] < cc) { cand[k] = cand[k - 1]; ccs[k] = ccs[k - 1]; --k; }
-                    cand[k] = j; ccs[k] = cc;
-                }
-                if (nc > 0)
-                {
-                    rng = rng * 1664525u + 1013904223u;
-                    idx = cand[(rng >> 8) % (uint32_t)std::min(nc, kTop)];
-                }
-                else idx = b;
-                idx = std::max(0, std::min(last, idx));
-                // the grain grid is not locked to the firing phase, so slide the drawn grain by up to half a
-                // firing period to where it lines up with the natural successor: the crossfade then joins
-                // like with like instead of cancelling
-                const long half = (long)(s.mark[idx + 1] - s.mark[idx]) / (2 * std::max(1, cylinders));
-                long bestShift = 0; double bc = -1e30;
-                for (long sh = -half; sh <= half; sh += 4) // coarse search, then refine around the best
-                {
-                    double cc = StartMatch(s, idx, sh, ref, 6);
-                    if (cc > bc) { bc = cc; bestShift = sh; }
-                }
-                const long mid = bestShift;
-                for (long sh = mid - 3; sh <= mid + 3; ++sh)
-                {
-                    double cc = StartMatch(s, idx, sh, ref, 6);
-                    if (cc > bc) { bc = cc; bestShift = sh; }
-                }
-                off = bestShift;
+                bool recent = false;
+                for (int r = 0; r < kRecent; ++r) recent |= recent_[r] == j;
+                if (recent) continue;
+                // where the recording sweeps fast, grains a few places apart differ in speed and so in timbre:
+                // beyond the nearest few, keep to grains recorded within kPoolSpread of the wanted speed
+                if (std::abs(j - b) > kNearPool && std::fabs(s.key[j] / fr - 1.0f) > kPoolSpread) continue;
+                double cc = StartMatch(s, j, 0, ref);
+                int k = nc++;
+                while (k > 0 && ccs[k - 1] < cc) { cand[k] = cand[k - 1]; ccs[k] = ccs[k - 1]; --k; }
+                cand[k] = j; ccs[k] = cc;
             }
+            if (nc > 0)
+            {
+                rng = rng * 1664525u + 1013904223u;
+                idx = cand[(rng >> 8) % (uint32_t)std::min(nc, kTop)];
+            }
+            else idx = b;
+        }
+        idx = std::max(0, std::min(last, idx));
+        if (idx != prev + 1)
+        {
+            // not the natural successor (a skip, a jump, a step back or a shuffled grain). The grain grid is
+            // not locked to the firing phase, so slide the grain by up to half a firing period to where it
+            // lines up with the natural successor: the crossfade then joins like with like instead of cancelling
+            const long half = (long)(s.mark[idx + 1] - s.mark[idx]) / (2 * std::max(1, cylinders));
+            long bestShift = 0; double bc = -1e30;
+            for (long sh = -half; sh <= half; sh += 4) // coarse search, then refine around the best
+            {
+                double cc = StartMatch(s, idx, sh, ref, 6);
+                if (cc > bc) { bc = cc; bestShift = sh; }
+            }
+            const long mid = bestShift;
+            for (long sh = mid - 3; sh <= mid + 3; ++sh)
+            {
+                double cc = StartMatch(s, idx, sh, ref, 6);
+                if (cc > bc) { bc = cc; bestShift = sh; }
+            }
+            off = bestShift;
         }
     }
     idx = std::max(0, std::min(last, idx));
@@ -221,7 +243,7 @@ void Synth::Process(float* out, int frames, int channels, const Params& p)
             // the sweeps give way to the idle loop near idle (only when the layer has one)
             const float duck = Ly.idle.empty() ? 1.0f : 1 - gIdle, gOn = gOn0 * duck, gOff = gOff0 * duck;
             // an off-load sweep recorded much quieter than the on-load one is not raised all the way to it
-            const float decTrim = std::min(1.0f, kMaxNormGain * Ly.acc.flatGain / Ly.dec.flatGain);
+            const float decTrim = std::min(1.0f, kMaxSweepGain * Ly.acc.flatGain / Ly.dec.flatGain);
             if (L.nextAt < (double)t0 - 4 * est) L.nextAt = (double)t0; // fell behind (e.g. after a pause)
             for (int guard = 0; guard < 16; ++guard)
             {
