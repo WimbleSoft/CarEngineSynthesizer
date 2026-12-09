@@ -74,7 +74,8 @@ private:
         double nextAt = 0;
         Grain g[kMaxGrains]; int ng = 0;
         double idlePos = 0; float idleGain = 0;
-        void Clear() { wa = Walker(); wd = Walker(); nextAt = 0; ng = 0; idlePos = 0; idleGain = 0; }
+        float duckGain = 1; // sweep level under the idle loop, ramped per chunk at render time
+        void Clear() { wa = Walker(); wd = Walker(); nextAt = 0; ng = 0; idlePos = 0; idleGain = 0; duckGain = 1; }
     };
     void AddGrain(LayerState& L, const Sweep& s, int gi, long off, long long start, double dlen, int F, float gain);
     void RenderGrains(LayerState& L, long long c0, int len, float* dst);

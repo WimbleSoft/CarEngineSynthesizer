@@ -254,11 +254,18 @@ void Synth::Process(float* out, int frames, int channels, const Params& p)
             LayerState& L = ls_[li];
             if (!Ly.Valid() || layerGain[li] <= 0) { L.ng = 0; continue; }
             // the sweeps give way to the idle loop near idle (only when the layer has one)
-            const float duck = Ly.idle.empty() ? 1.0f : 1 - gIdle, gOn = gOn0 * duck, gOff = gOff0 * duck;
+            // the duck is applied to the rendered grains, ramped per chunk, not baked into each grain: a grain is a
+            // whole engine cycle long (150 ms at a V8's idle), so a grain started while the idle loop still covered
+            // the sweep would hold the sweep near silence that long after the idle loop let go
+            const float duck = Ly.idle.empty() ? 1.0f : 1 - gIdle, gOn = gOn0, gOff = gOff0;
             // an off-load sweep recorded much quieter than the on-load one is not raised all the way to it
             const float decTrim = std::min(1.0f, kMaxSweepGain * Ly.acc.flatGain / Ly.dec.flatGain);
             if (L.nextAt < (double)t0 - 4 * est) L.nextAt = (double)t0; // fell behind (e.g. after a pause)
-            for (int guard = 0; guard < 16; ++guard)
+            // fully ducked under the idle loop: schedule nothing ahead, so the first grain starts in the chunk
+            // where the sweep becomes audible
+            if (duck <= 1e-4f && L.duckGain <= 1e-4f) L.nextAt = std::max(L.nextAt, (double)t1);
+            else if (gOn <= 1e-4f && gOff <= 1e-4f) L.nextAt = std::max(L.nextAt, (double)t1);
+            else for (int guard = 0; guard < 16; ++guard)
             {
                 if (L.nextAt - 0.75 * xf * est - 2 >= (double)t1) break; // cheap check before picking
                 Walker wa = L.wa, wd = L.wd;
@@ -274,6 +281,11 @@ void Synth::Process(float* out, int frames, int channels, const Params& p)
                 L.nextAt += dlen;
             }
             RenderGrains(L, t0, len, dst);
+            {
+                float d = L.duckGain; const float dd = (duck - d) / len;
+                if (d != 1.0f || duck != 1.0f) for (int k = 0; k < len; ++k) { d += dd; dst[k] *= d; }
+                L.duckGain = duck;
+            }
             // idle loop, pitched to the current firing frequency, gain ramped across the chunk
             if (!Ly.idle.empty())
             {
