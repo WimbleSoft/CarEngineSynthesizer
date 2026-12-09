@@ -29,6 +29,10 @@ std::vector<int16_t> MakeIdleLoop(const std::vector<float>& idle);
 struct PackSources
 {
     std::vector<float> acc[2], dec[2], idle[2]; // [0] engine, [1] exhaust; exhaust may be empty
+    // > 0: the sweeps are known to be linear in rpm over their whole length, on-load sweepLo -> sweepHi and
+    // off-load sweepHi -> sweepLo (made or rendered sweeps). The grain grid then follows that line instead of
+    // a pitch track, and the quiet ends are not cut.
+    float sweepLoRpm = 0, sweepHiRpm = 0;
 };
 bool BuildPack(const PackSources& src, int cylinders, const std::string& name, Pack& out, std::string* log = nullptr);
 } // namespace ces

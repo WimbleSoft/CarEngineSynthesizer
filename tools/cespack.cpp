@@ -21,17 +21,24 @@ int main(int argc, char** argv)
 {
     if (argc < 4)
     {
-        std::printf("usage: cespack <folder> <cylinders> <out.ces> [name] [idle=<rpm>]\n"
-                    "idle=<rpm>: idle speed, for recordings without an idle take whose sweeps start below idle (in gear)\n");
+        std::printf("usage: cespack <folder> <cylinders> <out.ces> [name] [idle=<rpm>] [sweep=<low>:<high>]\n"
+                    "idle=<rpm>: idle speed, for recordings without an idle take whose sweeps start below idle (in gear)\n"
+                    "sweep=<low>:<high>: the sweeps are linear in rpm over their whole length (made or rendered sweeps),\n"
+                    "  ACCEL low -> high and DECEL high -> low; the grain grid follows that line instead of a pitch track\n");
         return 2;
     }
     std::string dir = argv[1];
     int cyl = std::atoi(argv[2]);
     if (cyl < 1 || cyl > 16) { std::printf("error: cylinders must be 1..16\n"); return 2; }
     std::string name = dir.substr(dir.find_last_of("/\\") + 1);
-    float idleRpm = 0;
+    float idleRpm = 0, sweepLo = 0, sweepHi = 0;
     for (int i = 4; i < argc; ++i)
-        if (!std::strncmp(argv[i], "idle=", 5)) idleRpm = (float)std::atof(argv[i] + 5); else name = argv[i];
+        if (!std::strncmp(argv[i], "idle=", 5)) idleRpm = (float)std::atof(argv[i] + 5);
+        else if (!std::strncmp(argv[i], "sweep=", 6))
+        {
+            if (std::sscanf(argv[i] + 6, "%f:%f", &sweepLo, &sweepHi) != 2 || !(sweepLo > 0) || !(sweepHi > sweepLo)) { std::printf("error: sweep=<low>:<high> rpm\n"); return 2; }
+        }
+        else name = argv[i];
 
     ces::PackSources src;
     const char* layer[2] = { "ENGINE", "EXHAUST" };
@@ -43,6 +50,7 @@ int main(int argc, char** argv)
         Load(base + "_IDLE.wav", src.idle[i], false);
         if (i == 1 && (src.acc[1].empty() != src.dec[1].empty())) { std::printf("error: exhaust needs both ACCEL and DECEL\n"); return 1; }
     }
+    src.sweepLoRpm = sweepLo; src.sweepHiRpm = sweepHi;
     ces::Pack pack;
     std::string log;
     bool ok = ces::BuildPack(src, cyl, name, pack, &log);

@@ -58,8 +58,10 @@ Put the recordings in one folder with these names:
 Each sweep must be one pull through the rev range in one gear, and the two sweeps should cover about the same range; `cespack` warns when they do not meet. The pack's rev range is everything either sweep covers, and `cespack` prints how long each sweep lasts. The idle recordings are optional: without them idle is the lowest speed both sweeps reach, or the speed given with `idle=<rpm>` when the sweeps start below idle (in gear). Any sample rate works. The WAVs can be 16, 24 or 32-bit PCM or 32-bit float, mono or stereo; stereo is mixed down. Then run:
 
 ```
-build\cespack.exe <folder> <cylinders> <out.ces> [name] [idle=<rpm>]
+build\cespack.exe <folder> <cylinders> <out.ces> [name] [idle=<rpm>] [sweep=<low>:<high>]
 ```
+
+Made or rendered sweeps that are linear in rpm over their whole length (for example loops of fixed-rpm recordings joined into one ramp) can be given as `sweep=<low>:<high>`: ACCEL runs low to high, DECEL high to low, and the grain grid follows that line instead of a pitch track. Use it when the pitch track fails, as it does on a cross-plane V8 whose sound repeats only once per 720-degree cycle and whose low end is too slow for the tracker. The quiet ends are then not cut.
 
 ## Use in FMOD Studio
 

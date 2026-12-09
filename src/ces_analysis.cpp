@@ -129,11 +129,27 @@ struct Grid
     double cutAt = 0; // > 0: the sweep turned back here (seconds) and only the part before it is used
 };
 
-static bool MakeGrid(const std::vector<float>& x, bool rising, int cyl, Grid& g, std::string* log, float span = 1.05f, bool gate = true)
+static bool MakeGrid(const std::vector<float>& x, bool rising, int cyl, Grid& g, std::string* log, float span = 1.05f, bool gate = true,
+                     float knownLoRpm = 0, float knownHiRpm = 0)
 {
     const size_t hop = SR / 100;
     if (x.size() < (size_t)SR / 2) { Log(log, "sweep too short\n"); return false; }
     const size_t nf = x.size() / hop;
+    std::vector<float> m(nf);
+    size_t used = nf;
+    if (knownLoRpm > 0 && knownHiRpm > knownLoRpm)
+    {
+        // known linear sweep (made or rendered): firing frequency straight from the rpm line, no tracking
+        const double dur = x.size() / (double)SR;
+        for (size_t i = 0; i < nf; ++i)
+        {
+            const double u = (i * hop) / (double)SR / dur;
+            const double rpm = rising ? knownLoRpm + (knownHiRpm - knownLoRpm) * u : knownHiRpm - (knownHiRpm - knownLoRpm) * u;
+            m[i] = (float)(rpm * cyl / 120.0);
+        }
+    }
+    else
+    {
     // 1) continuity pitch track. It is seeded near the low-rpm end (start of accel, end of decel), where the
     //    firing frequency is the lowest strong pitch, at the first frame with a clear pitch (the very end is
     //    often silence or a fade). From there it is followed outwards both ways, each frame searched within
@@ -166,7 +182,6 @@ static bool MakeGrid(const std::vector<float>& x, bool rising, int cyl, Grid& g,
         }
     }
     // 2) median filter, then force monotone
-    std::vector<float> m(nf);
     for (size_t i = 0; i < nf; ++i)
     {
         std::vector<float> w;
@@ -174,7 +189,7 @@ static bool MakeGrid(const std::vector<float>& x, bool rising, int cyl, Grid& g,
         std::nth_element(w.begin(), w.begin() + w.size() / 2, w.end()); m[i] = w[w.size() / 2];
     }
     // a sweep that turns back for more than 0.3 s (a gear change) is used up to there
-    size_t used = nf; float run = m[0]; int back = 0;
+    float run = m[0]; int back = 0;
     for (size_t i = 1; i < nf; ++i)
     {
         run = rising ? std::max(run, m[i]) : std::min(run, m[i]);
@@ -184,6 +199,7 @@ static bool MakeGrid(const std::vector<float>& x, bool rising, int cyl, Grid& g,
     }
     if (rising) for (size_t i = 1; i < nf; ++i) m[i] = std::max(m[i], m[i - 1]);
     else for (size_t i = 1; i < nf; ++i) m[i] = std::min(m[i], m[i - 1]);
+    }
     const size_t limit = std::min(x.size() - SR / 10, used * hop);
     // 3) grain marks by integrating the curve, one engine cycle (cyl firing periods) at a time
     size_t p = SR / 20;
@@ -337,8 +353,13 @@ static void TrimQuietEnds(std::vector<float>& e, std::vector<float>& x, const ch
 bool BuildPack(const PackSources& src0, int cylinders, const std::string& name, Pack& out, std::string* log)
 {
     PackSources src = src0;
-    TrimQuietEnds(src.acc[0], src.acc[1], "on-load sweep", log);
-    TrimQuietEnds(src.dec[0], src.dec[1], "off-load sweep", log);
+    const bool known = src.sweepLoRpm > 0 && src.sweepHiRpm > src.sweepLoRpm;
+    if (!known)
+    {
+        TrimQuietEnds(src.acc[0], src.acc[1], "on-load sweep", log);
+        TrimQuietEnds(src.dec[0], src.dec[1], "off-load sweep", log);
+    }
+    else Log(log, "sweeps taken as linear %.0f..%.0f rpm over their whole length (no pitch tracking)\n", src.sweepLoRpm, src.sweepHiRpm);
     out = Pack();
     out.sampleRate = SR; out.cylinders = (uint32_t)cylinders; out.name = name;
     Layer &E0 = out.layer[0], &X0 = out.layer[1];
@@ -359,7 +380,12 @@ bool BuildPack(const PackSources& src0, int cylinders, const std::string& name, 
     static const bool gates[] = { true, true, true, false };
     const int NV = 4;
     Grid ga[NV], gd[NV]; bool oka[NV], okd[NV];
-    for (int k = 0; k < NV; ++k) { oka[k] = MakeGrid(accMix, true, cylinders, ga[k], nullptr, spans[k], gates[k]); okd[k] = MakeGrid(decMix, false, cylinders, gd[k], nullptr, spans[k], gates[k]); }
+    for (int k = 0; k < NV; ++k)
+    {
+        oka[k] = MakeGrid(accMix, true, cylinders, ga[k], nullptr, spans[k], gates[k], src.sweepLoRpm, src.sweepHiRpm);
+        okd[k] = MakeGrid(decMix, false, cylinders, gd[k], nullptr, spans[k], gates[k], src.sweepLoRpm, src.sweepHiRpm);
+        if (known) { for (int j = k + 1; j < NV; ++j) oka[j] = okd[j] = false; break; }
+    }
     int ba = -1, bd = -1; double bestScore = 1e30;
     for (int a = 0; a < NV; ++a) for (int d = 0; d < NV; ++d)
     {
