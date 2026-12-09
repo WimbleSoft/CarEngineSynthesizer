@@ -1,9 +1,10 @@
 // cesrender: offline render through the synthesiser core (no FMOD), for listening and A/B checks.
-//   cesrender <pack.ces> <out.wav> [scenario|fixed|hold|ab] [solo=engine|exhaust] [param=value ...]
+//   cesrender <pack.ces> <out.wav> [scenario|fixed|hold|ab|drive=<file>] [solo=engine|exhaust] [param=value ...]
 // scenario: the car's own timing: idle, up at full load following the on-load recording's speed curve and length,
 //           2 s at the top, down off-load following the off-load recording's, idle.
 // fixed:    24 s drive with the same timing for every pack (idle, 6 s full-load run to the top, 4 s off-load
 //           coast, half-load, hold, coast).
+// drive=<file>: a scripted drive, one "t rpmRatio load" line per point (seconds), straight lines between.
 // hold:     3 s each at idle and at RPM Ratio 0.25, 0.4, 0.6, 0.8 and 1.0, on-load, then the same off-load (36 s).
 // ab:       the on-load recording, 1 s of silence, then the synthesiser driven by that recording's own
 //           pitch curve at full load (left channel is what tools/abfft.py compares).
@@ -35,7 +36,7 @@ static bool SetParam(ces::Params& p, const char* kv)
 
 int main(int argc, char** argv)
 {
-    if (argc < 3) { std::printf("usage: cesrender <pack.ces> <out.wav> [scenario|fixed|hold|ab] [solo=engine|exhaust] [param=value ...]\n"); return 2; }
+    if (argc < 3) { std::printf("usage: cesrender <pack.ces> <out.wav> [scenario|fixed|hold|ab|drive=<file>] [solo=engine|exhaust] [param=value ...]\n"); return 2; }
     FILE* f = std::fopen(argv[1], "rb");
     if (!f) { std::printf("cannot open %s\n", argv[1]); return 1; }
     std::vector<uint8_t> bytes;
@@ -48,6 +49,18 @@ int main(int argc, char** argv)
 
     const int SR = 48000, BLOCK = 64;
     bool ab = argc >= 4 && !std::strcmp(argv[3], "ab");
+    std::vector<float> dT, dR, dL; // drive script
+    for (int i = 3; i < argc; ++i)
+        if (!std::strncmp(argv[i], "drive=", 6))
+        {
+            FILE* df = std::fopen(argv[i] + 6, "r");
+            if (!df) { std::printf("cannot open %s\n", argv[i] + 6); return 1; }
+            float a, b, c;
+            while (std::fscanf(df, "%f %f %f", &a, &b, &c) == 3) { dT.push_back(a); dR.push_back(b); dL.push_back(c); }
+            std::fclose(df);
+            if (dT.size() < 2) { std::printf("drive script needs two points or more\n"); return 1; }
+        }
+    const bool drive = !dT.empty();
     ces::Params prm;
     int solo = -1;
     if (ab)
@@ -59,6 +72,7 @@ int main(int argc, char** argv)
     for (int i = 3; i < argc; ++i)
     {
         if (!std::strcmp(argv[i], "ab") || !std::strcmp(argv[i], "scenario") || !std::strcmp(argv[i], "hold") || !std::strcmp(argv[i], "fixed")) continue;
+        if (!std::strncmp(argv[i], "drive=", 6)) continue;
         if (!std::strncmp(argv[i], "solo=", 5)) { solo = !std::strcmp(argv[i] + 5, "exhaust") ? 1 : 0; continue; }
         if (!SetParam(prm, argv[i])) { std::printf("unknown argument %s\n", argv[i]); return 2; }
     }
@@ -78,7 +92,7 @@ int main(int argc, char** argv)
     const bool fixed = argc >= 4 && !std::strcmp(argv[3], "fixed");
     // length of each recording's sweep, first to last grain mark
     const double Ta = (A.mark.back() - A.mark.front()) / (double)P.sampleRate, Td = (D.mark.back() - D.mark.front()) / (double)P.sampleRate;
-    const double T = ab ? (double)A.x.size() / P.sampleRate : argc >= 4 && !std::strcmp(argv[3], "hold") ? 36.0 : fixed ? 24.0 : 6.0 + Ta + Td;
+    const double T = drive ? (double)dT.back() : ab ? (double)A.x.size() / P.sampleRate : argc >= 4 && !std::strcmp(argv[3], "hold") ? 36.0 : fixed ? 24.0 : 6.0 + Ta + Td;
     if (!ab) std::printf("on-load sweep %.1f s, off-load sweep %.1f s\n", Ta, Td);
     // scenario position u: 0.0 = idle, 1.0 = top of the recording, as an RPM Ratio
     const float idle = prm.idleRatio, top = 1.0f;
@@ -96,6 +110,14 @@ int main(int argc, char** argv)
     };
     auto scenario = [&](double t, float& rpm, float& load)
     {
+        if (drive)
+        {
+            size_t j = 0;
+            while (j + 2 < dT.size() && t >= dT[j + 1]) ++j;
+            const double u = std::min(1.0, std::max(0.0, (t - dT[j]) / std::max(1e-6, (double)(dT[j + 1] - dT[j]))));
+            rpm = dR[j] + (dR[j + 1] - dR[j]) * (float)u; load = dL[j] + (dL[j + 1] - dL[j]) * (float)u;
+            return;
+        }
         if (!hold && !fixed)
         {
             // the car's own timing: 2 s idle, up at full load the way and as long as the on-load recording goes,
