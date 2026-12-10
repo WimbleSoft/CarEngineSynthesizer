@@ -4,7 +4,7 @@
 //           2 s at the top, down off-load following the off-load recording's, idle.
 // fixed:    24 s drive with the same timing for every pack (idle, 6 s full-load run to the top, 4 s off-load
 //           coast, half-load, hold, coast).
-// drive=<file>: a scripted drive, one "t rpmRatio load" line per point (seconds), straight lines between.
+// drive=<file>: a scripted drive, one "t rpmRatio load [pitchCents]" line per point (seconds), straight lines between.
 // hold:     3 s each at idle and at RPM Ratio 0.25, 0.4, 0.6, 0.8 and 1.0, on-load, then the same off-load (36 s).
 // ab:       the on-load recording, 1 s of silence, then the synthesiser driven by that recording's own
 //           pitch curve at full load (left channel is what tools/abfft.py compares).
@@ -49,14 +49,19 @@ int main(int argc, char** argv)
 
     const int SR = 48000, BLOCK = 64;
     bool ab = argc >= 4 && !std::strcmp(argv[3], "ab");
-    std::vector<float> dT, dR, dL; // drive script
+    std::vector<float> dT, dR, dL, dC; // drive script
     for (int i = 3; i < argc; ++i)
         if (!std::strncmp(argv[i], "drive=", 6))
         {
             FILE* df = std::fopen(argv[i] + 6, "r");
             if (!df) { std::printf("cannot open %s\n", argv[i] + 6); return 1; }
             float a, b, c;
-            while (std::fscanf(df, "%f %f %f", &a, &b, &c) == 3) { dT.push_back(a); dR.push_back(b); dL.push_back(c); }
+            char ln[256];
+            while (std::fgets(ln, sizeof ln, df))
+            {
+                float d = 0;
+                if (std::sscanf(ln, "%f %f %f %f", &a, &b, &c, &d) >= 3) { dT.push_back(a); dR.push_back(b); dL.push_back(c); dC.push_back(d); }
+            }
             std::fclose(df);
             if (dT.size() < 2) { std::printf("drive script needs two points or more\n"); return 1; }
         }
@@ -116,6 +121,7 @@ int main(int argc, char** argv)
             while (j + 2 < dT.size() && t >= dT[j + 1]) ++j;
             const double u = std::min(1.0, std::max(0.0, (t - dT[j]) / std::max(1e-6, (double)(dT[j + 1] - dT[j]))));
             rpm = dR[j] + (dR[j + 1] - dR[j]) * (float)u; load = dL[j] + (dL[j + 1] - dL[j]) * (float)u;
+            prm.pitchCents = dC[j] + (dC[j + 1] - dC[j]) * (float)u;
             return;
         }
         if (!hold && !fixed)
