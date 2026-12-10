@@ -234,7 +234,9 @@ void Synth::Process(float* out, int frames, int channels, const Params& p)
         // level: rises over the sweep range; idle loop takes over near idle
         const float u = Clamp01((fr - pk->fIdle) / std::max(1e-3f, pk->fHi - pk->fIdle));
         const float lvl = DbToGain(-p.rpmLevelRangeDb * (1 - u));
-        const float gIdle = 0.5f + 0.5f * std::cos(kPi * Clamp01((ratio - idleR - p.idleFadeStart) / std::max(1e-3f, p.idleFadeWidth)));
+        // idle loop <-> sweeps: equal-power crossfade (the two are uncorrelated; a linear one dips 3 dB half way)
+        const float fIdle = Clamp01((ratio - idleR - p.idleFadeStart) / std::max(1e-3f, p.idleFadeWidth));
+        const float gIdle = std::cos(0.5f * kPi * fIdle), gSweep = std::sin(0.5f * kPi * fIdle);
         // load: one sweep in steady state (two sweeps at once comb-filter), equal-power crossfade in between
         const float x = Clamp01((load - p.blendStart) / std::max(1e-3f, p.blendEnd - p.blendStart));
         const float part = p.partialLevel + (1 - p.partialLevel) * Clamp01(load / std::max(1e-3f, p.fullLoadAt));
@@ -257,7 +259,7 @@ void Synth::Process(float* out, int frames, int channels, const Params& p)
             // the duck is applied to the rendered grains, ramped per chunk, not baked into each grain: a grain is a
             // whole engine cycle long (150 ms at a V8's idle), so a grain started while the idle loop still covered
             // the sweep would hold the sweep near silence that long after the idle loop let go
-            const float duck = Ly.idle.empty() ? 1.0f : 1 - gIdle, gOn = gOn0, gOff = gOff0;
+            const float duck = Ly.idle.empty() ? 1.0f : gSweep, gOn = gOn0, gOff = gOff0;
             // an off-load sweep recorded much quieter than the on-load one is not raised all the way to it
             const float decTrim = std::min(1.0f, kMaxSweepGain * Ly.acc.flatGain / Ly.dec.flatGain);
             if (L.nextAt < (double)t0 - 4 * est) L.nextAt = (double)t0; // fell behind (e.g. after a pause)
