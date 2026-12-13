@@ -105,6 +105,7 @@ The plugin uses the bank's copy of the engine pack. Instances that use the same 
 | Grain Normalize | on/off | on | Level-normalise every grain |
 | Engine Data | `.ces` | | Engine pack |
 | Layer Lock | on/off | off | Engine and exhaust of one take (one grain grid) play the same grains, picked on the engine layer, so the two layers do not cancel each other. An engine event and an exhaust event (Balance -1 / +1) then stay locked only if they start on the same sample |
+| Flow | on/off | off | While the RPM moves (at least 0.3 recording cycles per cycle played), play the recording in its own order: the next cycle while the RPM keeps within 0.75 cycles of it, a cycle again when the RPM moves slower than the recording, cycles skipped when faster; joins phase-aligned around the offset playing now. A held RPM shuffles as before. Off: the walker as before the switch (shuffle when the RPM moves slower than the recording, catch-up skips and jumps when faster) |
 
 ## Offline checks
 

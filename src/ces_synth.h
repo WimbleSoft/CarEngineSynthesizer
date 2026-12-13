@@ -38,6 +38,9 @@ struct Params
     bool grainNormalize = true;   // per-grain level normalisation (off: the recording's own level changes)
     bool layerLock = false;       // engine and exhaust on one grain grid play the same grains (see Synth::SetPack); off:
                                   // each layer picks its own, as before the lock existed
+    bool flow = false;            // while the rpm moves, keep to the recording's order: the next cycle, or the same cycle
+                                  // again / a cycle skipped when the rpm moves slower / faster than the recording
+                                  // (see Walker::Pick). Off: the walker as before the switch existed
 };
 
 class Synth
@@ -68,7 +71,8 @@ private:
         uint32_t rng = 0x9E3779B9u;  // drives the shuffle
         int dir = 1, move = 0, still = 0, lastB = 0; // playing direction, the target's last move and grains since
         long off = 0;                // source offset of the current grain from its mark (phase alignment)
-        int Pick(const Sweep& s, float fr, int W, int pool, int cylinders);
+        float lastBf = -1, rate = 0; // flow: the target's position in the sweep (in grains) and how far it moves per grain played
+        int Pick(const Sweep& s, float fr, int W, int pool, int cylinders, bool flow = false);
     };
     struct LayerState
     {

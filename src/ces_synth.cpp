@@ -2,9 +2,15 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#ifdef CES_TRACE
+#include <cstdio>
+#endif
 
 namespace ces
 {
+#ifdef CES_TRACE
+std::FILE* gTrace = nullptr; // offline tools only (cesrender built with /DCES_TRACE): one line per scheduled grain
+#endif
 static const float kPi = 3.14159265f;
 static const float kMinLoopSec = 0.2f; // shuffle pool half-width, in seconds of grains
 static const int kMinPool = 6;          // and in grains
@@ -72,7 +78,18 @@ static double StartMatch(const Sweep& s, int j, long shift, long ref, int step =
     return num / (std::sqrt(e1 * e2) + 1e-12);
 }
 
-int Synth::Walker::Pick(const Sweep& s, float fr, int W, int pool, int cylinders)
+// Flow (Params::flow): while the target moves at least kFlowMinRate grains of the sweep per grain played, the walker
+// keeps to the recording's own order. The next grain is the natural successor while the target is within kFlowTol
+// grains of it; when the rpm moves faster than the recording the walker skips just enough cycles, when slower it plays
+// a cycle again (or steps back), so a run at half the recording's speed plays every cycle twice and one at twice its
+// speed every other cycle, instead of shuffling or catching up in bursts. Cycles of one take a grain or two apart are
+// nearly alike, so these joins keep the firing rhythm and the timbre's steady progress; the phase search below aligns
+// them like any other. A target that stands (or creeps) falls back to the shuffle.
+static const float kFlowMinRate = 0.3f; // grains per grain played
+static const float kFlowTol = 0.75f;     // grains
+static const float kFlowJump = 24.0f;   // grains: further off than this, jump straight to the target
+
+int Synth::Walker::Pick(const Sweep& s, float fr, int W, int pool, int cylinders, bool flow)
 {
     const int N = (int)s.key.size(), last = N - 2; // last playable grain (grain i needs mark i+1)
     int b = 0; float bd = 1e30f;
@@ -87,8 +104,30 @@ int Synth::Walker::Pick(const Sweep& s, float fr, int W, int pool, int cylinders
         if (db != 0) { move = db > 0 ? 1 : -1; still = 0; } else if (still < 1000) ++still;
         const int prev = idx;
         const long ref = (long)s.mark[std::min(last, idx + 1)] + off; // where playback would continue by itself
-        bool shuffle = false;
-        if (held)
+        bool shuffle = false, flowed = false;
+        if (flow)
+        {
+            // the target's fractional position between the grain nearest to it and the neighbour on its side
+            float bf = (float)b;
+            const int n2 = (b + 1 < N && (s.key[b + 1] - s.key[b]) * (fr - s.key[b]) > 0) ? b + 1 : b - 1;
+            if (n2 >= 0 && n2 < N && s.key[n2] != s.key[b]) bf = b + (n2 - b) * Clamp01((fr - s.key[b]) / (s.key[n2] - s.key[b]));
+            bf = std::min(bf, (float)last);
+            rate += ((lastBf < 0 ? 0.0f : bf - lastBf) - rate) * 0.3f;
+            lastBf = bf;
+            if (std::fabs(rate) >= kFlowMinRate)
+            {
+                const float e = bf - (idx + 1); // how far the target is from the natural successor
+                int next = idx + 1;
+                if (std::fabs(e) > kFlowJump) next = (int)std::lround(bf);
+                else if (e > kFlowTol) next = idx + 1 + (int)std::ceil(e - kFlowTol);    // faster: skip
+                else if (e < -kFlowTol) next = idx + 1 + (int)std::floor(e + kFlowTol); // slower: again / back
+                idx = std::max(0, std::min(last, next));
+                held = false; adv = 0; dir = rate < 0 ? -1 : 1; anchor = b;
+                flowed = true;
+            }
+        }
+        if (flowed) {}
+        else if (held)
         {
             // the shuffle goes on while the target stays or drifts; a target that keeps moving one way
             // (three grains in a row) or leaves the pool goes back to following the recording
@@ -157,8 +196,12 @@ int Synth::Walker::Pick(const Sweep& s, float fr, int W, int pool, int cylinders
             // not locked to the firing phase, so slide the grain by up to half a firing period to where it
             // lines up with the natural successor: the crossfade then joins like with like instead of cancelling
             const long half = (long)(s.mark[idx + 1] - s.mark[idx]) / (2 * std::max(1, cylinders));
-            long bestShift = 0; double bc = -1e30;
-            for (long sh = -half; sh <= half; sh += 4) // coarse search, then refine around the best
+            // flow: search around the offset playing now, not around the mark. The firing drifts against the grain grid
+            // along a take; centred on the mark the search wraps a whole firing period once the drift reaches half of
+            // one, and the rhythm stumbles there. A quarter grain off the mark it starts again from the mark
+            const long centre = flowed && std::labs(off) <= (long)(s.mark[idx + 1] - s.mark[idx]) / 4 ? off : 0;
+            long bestShift = centre; double bc = -1e30;
+            for (long sh = centre - half; sh <= centre + half; sh += 4) // coarse search, then refine around the best
             {
                 double cc = StartMatch(s, idx, sh, ref, 6);
                 if (cc > bc) { bc = cc; bestShift = sh; }
@@ -273,13 +316,17 @@ void Synth::Process(float* out, int frames, int channels, const Params& p)
             {
                 if (S.nextAt - 0.75 * xf * est - 2 >= (double)t1) break; // cheap check before picking
                 Walker wa = S.wa, wd = S.wd;
-                const int ga = wa.Pick(Lead.acc, fr, W, pool, (int)pk->cylinders), gd = wd.Pick(Lead.dec, fr, W, pool, (int)pk->cylinders);
+                const int ga = wa.Pick(Lead.acc, fr, W, pool, (int)pk->cylinders, p.flow), gd = wd.Pick(Lead.dec, fr, W, pool, (int)pk->cylinders, p.flow);
                 double dlen = ((double)Lead.acc.mark[ga + 1] - (double)Lead.acc.mark[ga]) * Lead.acc.key[ga] / fr * outSR / packSR;
                 if (dlen < 16) dlen = est;
                 const int F = std::max(8, (int)(xf * dlen));
                 const long long start = (long long)S.nextAt - F / 2;
                 if (start >= t1) break;
                 S.wa = wa; S.wd = wd;
+#ifdef CES_TRACE
+                if (gTrace) std::fprintf(gTrace, "%lld %d %ld %d %d %d %ld %d %d %.4f %.4f %.4f %.2f %.4f %.4f\n", start, ga, wa.off, (int)wa.held, wa.lastB,
+                                         gd, wd.off, (int)wd.held, wd.lastB, fr, Lead.acc.key[ga], Lead.dec.key[gd], dlen, gOn, gOff);
+#endif
                 for (int li = l0; li <= l1; ++li)
                 {
                     const Layer& Ly = pk->layer[li];

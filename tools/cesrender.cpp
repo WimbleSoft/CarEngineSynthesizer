@@ -16,6 +16,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#ifdef CES_TRACE
+namespace ces { extern std::FILE* gTrace; }
+#endif
 
 static bool SetParam(ces::Params& p, const char* kv)
 {
@@ -32,6 +35,7 @@ static bool SetParam(ces::Params& p, const char* kv)
     if (k == "loopWindow") { p.loopWindow = (int)v; return true; }
     if (k == "grainNormalize") { p.grainNormalize = v != 0; return true; }
     if (k == "layerLock") { p.layerLock = v != 0; return true; }
+    if (k == "flow") { p.flow = v != 0; return true; }
     return false;
 }
 
@@ -90,6 +94,9 @@ int main(int argc, char** argv)
         prm.balance = rel < 1 ? rel - 1 : 1 - 1 / rel;
     }
 
+#ifdef CES_TRACE
+    if (const char* tp = std::getenv("CES_TRACE_FILE")) ces::gTrace = std::fopen(tp, "w");
+#endif
     ces::Synth synth;
     synth.SetSampleRate(SR);
     synth.SetPack(pack);
@@ -181,6 +188,9 @@ int main(int argc, char** argv)
         synth.Process(blk.data(), n, 2, prm);
         for (int k = 0; k < n; ++k) { L[at + k] = blk[2 * k]; R[at + k] = blk[2 * k + 1]; }
     }
+#ifdef CES_TRACE
+    if (ces::gTrace) std::fclose(ces::gTrace);
+#endif
     float pk = 0;
     for (size_t k = 0; k < total; ++k) pk = std::max(pk, std::max(std::fabs(L[k]), std::fabs(R[k])));
     std::printf("synth peak %.3f (%.1f dBFS) at Volume 0 dB\n", pk, 20 * std::log10(pk + 1e-9f));
