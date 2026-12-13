@@ -17,12 +17,25 @@ static bool Load(const std::string& path, std::vector<float>& out, bool required
     return !required;
 }
 
+// "seconds Hz" per line (firing frequency in the WAV's own time), at least two points
+static bool ReadTrack(const std::string& path, std::vector<std::pair<float, float>>& out)
+{
+    FILE* f = std::fopen(path.c_str(), "r");
+    if (!f) return false;
+    float t, hz;
+    while (std::fscanf(f, "%f %f", &t, &hz) == 2) out.push_back({ t, hz });
+    std::fclose(f);
+    return out.size() >= 2;
+}
+
 int main(int argc, char** argv)
 {
     if (argc < 4)
     {
-        std::printf("usage: cespack <folder> <cylinders> <out.ces> [name] [idle=<rpm>] [sweep=<low>:<high>]\n"
+        std::printf("usage: cespack <folder> <cylinders> <out.ces> [name] [idle=<rpm>] [sweep=<low>:<high>] [track=<acc.txt>:<dec.txt>]\n"
                     "idle=<rpm>: idle speed, for recordings without an idle take whose sweeps start below idle (in gear)\n"
+                    "track=<acc.txt>:<dec.txt>: measured speed curves, one \"seconds firing-Hz\" point per line in each sweep WAV's own time;\n"
+                    "  the grain grid follows them (no pitch tracking, quiet ends kept). For sweeps the tracker loses.\n"
                     "sweep=<low>:<high>: the sweeps are linear in rpm over their whole length (made or rendered sweeps),\n"
                     "  ACCEL low -> high and DECEL high -> low; the grain grid follows that line instead of a pitch track\n");
         return 2;
@@ -32,8 +45,14 @@ int main(int argc, char** argv)
     if (cyl < 1 || cyl > 16) { std::printf("error: cylinders must be 1..16\n"); return 2; }
     std::string name = dir.substr(dir.find_last_of("/\\") + 1);
     float idleRpm = 0, sweepLo = 0, sweepHi = 0;
+    std::vector<std::pair<float, float>> accTrack, decTrack;
     for (int i = 4; i < argc; ++i)
         if (!std::strncmp(argv[i], "idle=", 5)) idleRpm = (float)std::atof(argv[i] + 5);
+        else if (!std::strncmp(argv[i], "track=", 6))
+        {
+            std::string a = argv[i] + 6; size_t c = a.find(':', 2); // allow a drive letter in the first path
+            if (c == std::string::npos || !ReadTrack(a.substr(0, c), accTrack) || !ReadTrack(a.substr(c + 1), decTrack)) { std::printf("error: track=<acc.txt>:<dec.txt> (lines: seconds Hz)\n"); return 2; }
+        }
         else if (!std::strncmp(argv[i], "sweep=", 6))
         {
             if (std::sscanf(argv[i] + 6, "%f:%f", &sweepLo, &sweepHi) != 2 || !(sweepLo > 0) || !(sweepHi > sweepLo)) { std::printf("error: sweep=<low>:<high> rpm\n"); return 2; }
@@ -50,7 +69,7 @@ int main(int argc, char** argv)
         Load(base + "_IDLE.wav", src.idle[i], false);
         if (i == 1 && (src.acc[1].empty() != src.dec[1].empty())) { std::printf("error: exhaust needs both ACCEL and DECEL\n"); return 1; }
     }
-    src.sweepLoRpm = sweepLo; src.sweepHiRpm = sweepHi;
+    src.sweepLoRpm = sweepLo; src.sweepHiRpm = sweepHi; src.accTrack = accTrack; src.decTrack = decTrack;
     ces::Pack pack;
     std::string log;
     bool ok = ces::BuildPack(src, cyl, name, pack, &log);

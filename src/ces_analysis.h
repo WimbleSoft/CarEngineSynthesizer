@@ -3,6 +3,7 @@
 #include "ces_pack.h"
 #include <string>
 #include <vector>
+#include <utility>
 
 namespace ces
 {
@@ -33,6 +34,10 @@ struct PackSources
     // off-load sweepHi -> sweepLo (made or rendered sweeps). The grain grid then follows that line instead of
     // a pitch track, and the quiet ends are not cut.
     float sweepLoRpm = 0, sweepHiRpm = 0;
+    // not empty: the sweeps' firing frequency measured elsewhere, as (seconds, Hz) points in the file's own time
+    // (recordings whose speed curve the built-in tracker loses, e.g. clipped tops or very fast rises). The grain grid
+    // then follows these curves instead of a pitch track, and the quiet ends are not cut.
+    std::vector<std::pair<float, float>> accTrack, decTrack;
 };
 bool BuildPack(const PackSources& src, int cylinders, const std::string& name, Pack& out, std::string* log = nullptr);
 } // namespace ces

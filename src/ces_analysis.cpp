@@ -130,14 +130,30 @@ struct Grid
 };
 
 static bool MakeGrid(const std::vector<float>& x, bool rising, int cyl, Grid& g, std::string* log, float span = 1.05f, bool gate = true,
-                     float knownLoRpm = 0, float knownHiRpm = 0)
+                     float knownLoRpm = 0, float knownHiRpm = 0, const std::vector<std::pair<float, float>>* track = nullptr)
 {
     const size_t hop = SR / 100;
     if (x.size() < (size_t)SR / 2) { Log(log, "sweep too short\n"); return false; }
     const size_t nf = x.size() / hop;
     std::vector<float> m(nf);
     size_t used = nf;
-    if (knownLoRpm > 0 && knownHiRpm > knownLoRpm)
+    if (track && !track->empty())
+    {
+        // measured speed curve: firing frequency interpolated from the given points (held beyond their ends)
+        const auto& T = *track;
+        for (size_t i = 0; i < nf; ++i)
+        {
+            const float t = (i * hop) / (float)SR;
+            size_t k = 0;
+            while (k + 1 < T.size() && T[k + 1].first <= t) ++k;
+            if (t <= T.front().first) m[i] = T.front().second;
+            else if (k + 1 >= T.size()) m[i] = T.back().second;
+            else { const float u = (t - T[k].first) / std::max(1e-6f, T[k + 1].first - T[k].first); m[i] = T[k].second + (T[k + 1].second - T[k].second) * u; }
+        }
+        if (rising) for (size_t i = 1; i < nf; ++i) m[i] = std::max(m[i], m[i - 1]);
+        else for (size_t i = 1; i < nf; ++i) m[i] = std::min(m[i], m[i - 1]);
+    }
+    else if (knownLoRpm > 0 && knownHiRpm > knownLoRpm)
     {
         // known linear sweep (made or rendered): firing frequency straight from the rpm line, no tracking
         const double dur = x.size() / (double)SR;
@@ -353,12 +369,14 @@ static void TrimQuietEnds(std::vector<float>& e, std::vector<float>& x, const ch
 bool BuildPack(const PackSources& src0, int cylinders, const std::string& name, Pack& out, std::string* log)
 {
     PackSources src = src0;
-    const bool known = src.sweepLoRpm > 0 && src.sweepHiRpm > src.sweepLoRpm;
+    const bool tracked = !src.accTrack.empty() && !src.decTrack.empty();
+    const bool known = tracked || (src.sweepLoRpm > 0 && src.sweepHiRpm > src.sweepLoRpm);
     if (!known)
     {
         TrimQuietEnds(src.acc[0], src.acc[1], "on-load sweep", log);
         TrimQuietEnds(src.dec[0], src.dec[1], "off-load sweep", log);
     }
+    else if (tracked) Log(log, "sweeps follow the given speed curves (no pitch tracking)\n");
     else Log(log, "sweeps taken as linear %.0f..%.0f rpm over their whole length (no pitch tracking)\n", src.sweepLoRpm, src.sweepHiRpm);
     out = Pack();
     out.sampleRate = SR; out.cylinders = (uint32_t)cylinders; out.name = name;
@@ -382,8 +400,8 @@ bool BuildPack(const PackSources& src0, int cylinders, const std::string& name, 
     Grid ga[NV], gd[NV]; bool oka[NV], okd[NV];
     for (int k = 0; k < NV; ++k)
     {
-        oka[k] = MakeGrid(accMix, true, cylinders, ga[k], nullptr, spans[k], gates[k], src.sweepLoRpm, src.sweepHiRpm);
-        okd[k] = MakeGrid(decMix, false, cylinders, gd[k], nullptr, spans[k], gates[k], src.sweepLoRpm, src.sweepHiRpm);
+        oka[k] = MakeGrid(accMix, true, cylinders, ga[k], nullptr, spans[k], gates[k], src.sweepLoRpm, src.sweepHiRpm, tracked ? &src.accTrack : nullptr);
+        okd[k] = MakeGrid(decMix, false, cylinders, gd[k], nullptr, spans[k], gates[k], src.sweepLoRpm, src.sweepHiRpm, tracked ? &src.decTrack : nullptr);
         if (known) { for (int j = k + 1; j < NV; ++j) oka[j] = okd[j] = false; break; }
     }
     int ba = -1, bd = -1; double bestScore = 1e30;
