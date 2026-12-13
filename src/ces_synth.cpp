@@ -30,6 +30,16 @@ static float GrainGain(const Sweep& s, int i, bool normalize, float trim)
 void Synth::SetPack(std::shared_ptr<const Pack> pack)
 {
     pack_ = std::move(pack);
+    // engine and exhaust cut on one grain grid (cespack does this for a pair of one take): both layers play the
+    // same grains with the same phase shifts, picked on the engine layer, so they stay as locked to each other as
+    // they were recorded. Picked per layer, each layer's own phase search slid the two apart by up to a firing
+    // period and they cancelled (FordVan: down to -13 dB under their power sum at full throttle)
+    lockLayers_ = false;
+    if (pack_)
+    {
+        const Layer &E = pack_->layer[0], &X = pack_->layer[1];
+        lockLayers_ = E.Valid() && X.Valid() && E.acc.mark == X.acc.mark && E.dec.mark == X.dec.mark;
+    }
     Reset();
 }
 
@@ -248,6 +258,53 @@ void Synth::Process(float* out, int frames, int channels, const Params& p)
         // target: a pool of a few grains is heard as a loop, at low RPM (long grains) as much as at high RPM
         const int pool = std::max(std::max(W, kMinPool), (int)std::ceil(kMinLoopSec * fr / pk->cylinders));
 
+        // grain scheduling: picks on 'lead' (its walkers and clock), grains added to layers l0..l1 that play
+        auto Schedule = [&](LayerState& S, const Layer& Lead, int l0, int l1, bool ducked)
+        {
+            const float gOn = gOn0, gOff = gOff0;
+            if (S.nextAt < (double)t0 - 4 * est) S.nextAt = (double)t0; // fell behind (e.g. after a pause)
+            // fully ducked under the idle loop: schedule nothing ahead, so the first grain starts in the chunk
+            // where the sweep becomes audible
+            if (ducked) S.nextAt = std::max(S.nextAt, (double)t1);
+            else if (gOn <= 1e-4f && gOff <= 1e-4f) S.nextAt = std::max(S.nextAt, (double)t1);
+            else for (int guard = 0; guard < 16; ++guard)
+            {
+                if (S.nextAt - 0.75 * xf * est - 2 >= (double)t1) break; // cheap check before picking
+                Walker wa = S.wa, wd = S.wd;
+                const int ga = wa.Pick(Lead.acc, fr, W, pool, (int)pk->cylinders), gd = wd.Pick(Lead.dec, fr, W, pool, (int)pk->cylinders);
+                double dlen = ((double)Lead.acc.mark[ga + 1] - (double)Lead.acc.mark[ga]) * Lead.acc.key[ga] / fr * outSR / packSR;
+                if (dlen < 16) dlen = est;
+                const int F = std::max(8, (int)(xf * dlen));
+                const long long start = (long long)S.nextAt - F / 2;
+                if (start >= t1) break;
+                S.wa = wa; S.wd = wd;
+                for (int li = l0; li <= l1; ++li)
+                {
+                    const Layer& Ly = pk->layer[li];
+                    if (!Ly.Valid() || layerGain[li] <= 0) continue;
+                    // an off-load sweep recorded much quieter than the on-load one is not raised all the way to it
+                    const float decTrim = std::min(1.0f, kMaxSweepGain * Ly.acc.flatGain / Ly.dec.flatGain);
+                    if (gOn > 1e-4f) AddGrain(ls_[li], Ly.acc, ga, wa.off, start, dlen, F, gOn * GrainGain(Ly.acc, ga, p.grainNormalize, 1.0f));
+                    if (gOff > 1e-4f) AddGrain(ls_[li], Ly.dec, gd, wd.off, start, dlen, F, gOff * GrainGain(Ly.dec, gd, p.grainNormalize, decTrim));
+                }
+                S.nextAt += dlen;
+            }
+        };
+        if (lockLayers_)
+        {
+            // one schedule for both layers, on the engine layer even when only the exhaust plays (two instances,
+            // one per layer, then pick the same grains); ducked when every playing layer is
+            bool ducked = true;
+            for (int li = 0; li < 2; ++li)
+            {
+                const Layer& Ly = pk->layer[li];
+                if (!Ly.Valid() || layerGain[li] <= 0) continue;
+                const float duck = Ly.idle.empty() ? 1.0f : gSweep;
+                ducked = ducked && duck <= 1e-4f && ls_[li].duckGain <= 1e-4f;
+            }
+            Schedule(ls_[0], pk->layer[0], 0, 1, ducked);
+        }
+
         for (int li = 0; li < 2; ++li)
         {
             float* dst = buf[li];
@@ -259,29 +316,8 @@ void Synth::Process(float* out, int frames, int channels, const Params& p)
             // the duck is applied to the rendered grains, ramped per chunk, not baked into each grain: a grain is a
             // whole engine cycle long (150 ms at a V8's idle), so a grain started while the idle loop still covered
             // the sweep would hold the sweep near silence that long after the idle loop let go
-            const float duck = Ly.idle.empty() ? 1.0f : gSweep, gOn = gOn0, gOff = gOff0;
-            // an off-load sweep recorded much quieter than the on-load one is not raised all the way to it
-            const float decTrim = std::min(1.0f, kMaxSweepGain * Ly.acc.flatGain / Ly.dec.flatGain);
-            if (L.nextAt < (double)t0 - 4 * est) L.nextAt = (double)t0; // fell behind (e.g. after a pause)
-            // fully ducked under the idle loop: schedule nothing ahead, so the first grain starts in the chunk
-            // where the sweep becomes audible
-            if (duck <= 1e-4f && L.duckGain <= 1e-4f) L.nextAt = std::max(L.nextAt, (double)t1);
-            else if (gOn <= 1e-4f && gOff <= 1e-4f) L.nextAt = std::max(L.nextAt, (double)t1);
-            else for (int guard = 0; guard < 16; ++guard)
-            {
-                if (L.nextAt - 0.75 * xf * est - 2 >= (double)t1) break; // cheap check before picking
-                Walker wa = L.wa, wd = L.wd;
-                const int ga = wa.Pick(Ly.acc, fr, W, pool, (int)pk->cylinders), gd = wd.Pick(Ly.dec, fr, W, pool, (int)pk->cylinders);
-                double dlen = ((double)Ly.acc.mark[ga + 1] - (double)Ly.acc.mark[ga]) * Ly.acc.key[ga] / fr * outSR / packSR;
-                if (dlen < 16) dlen = est;
-                const int F = std::max(8, (int)(xf * dlen));
-                const long long start = (long long)L.nextAt - F / 2;
-                if (start >= t1) break;
-                L.wa = wa; L.wd = wd;
-                if (gOn > 1e-4f) AddGrain(L, Ly.acc, ga, wa.off, start, dlen, F, gOn * GrainGain(Ly.acc, ga, p.grainNormalize, 1.0f));
-                if (gOff > 1e-4f) AddGrain(L, Ly.dec, gd, wd.off, start, dlen, F, gOff * GrainGain(Ly.dec, gd, p.grainNormalize, decTrim));
-                L.nextAt += dlen;
-            }
+            const float duck = Ly.idle.empty() ? 1.0f : gSweep;
+            if (!lockLayers_) Schedule(L, Ly, li, li, duck <= 1e-4f && L.duckGain <= 1e-4f);
             RenderGrains(L, t0, len, dst);
             {
                 float d = L.duckGain; const float dd = (duck - d) / len;

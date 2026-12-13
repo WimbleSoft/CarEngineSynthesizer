@@ -84,6 +84,7 @@ private:
     int outRate_ = 48000;
     long long clock_ = 0;
     bool primed_ = false;
+    bool lockLayers_ = false; // engine and exhaust on one grain grid: one schedule for both (see SetPack)
     float smRpm_ = 0, smLoad_ = 0, master_ = 0;
     LayerState ls_[2];
 };
