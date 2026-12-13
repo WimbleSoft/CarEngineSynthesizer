@@ -31,6 +31,7 @@ static bool SetParam(ces::Params& p, const char* kv)
     for (auto& m : map) if (k == m.n) { *m.f = v; return true; }
     if (k == "loopWindow") { p.loopWindow = (int)v; return true; }
     if (k == "grainNormalize") { p.grainNormalize = v != 0; return true; }
+    if (k == "layerLock") { p.layerLock = v != 0; return true; }
     return false;
 }
 

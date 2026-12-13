@@ -30,15 +30,16 @@ static float GrainGain(const Sweep& s, int i, bool normalize, float trim)
 void Synth::SetPack(std::shared_ptr<const Pack> pack)
 {
     pack_ = std::move(pack);
-    // engine and exhaust cut on one grain grid (cespack does this for a pair of one take): both layers play the
-    // same grains with the same phase shifts, picked on the engine layer, so they stay as locked to each other as
-    // they were recorded. Picked per layer, each layer's own phase search slid the two apart by up to a firing
-    // period and they cancelled (FordVan: down to -13 dB under their power sum at full throttle)
-    lockLayers_ = false;
+    // engine and exhaust cut on one grain grid (cespack does this for a pair of one take): with Params::layerLock both
+    // layers play the same grains with the same phase shifts, picked on the engine layer, so they stay as locked to
+    // each other as they were recorded. Picked per layer, each layer's own phase search slid the two apart by up to a
+    // firing period and they cancelled (FordVan: down to -13 dB under their power sum at full throttle). Off by
+    // default: the cars tuned before the lock keep their sound
+    sharedGrid_ = false;
     if (pack_)
     {
         const Layer &E = pack_->layer[0], &X = pack_->layer[1];
-        lockLayers_ = E.Valid() && X.Valid() && E.acc.mark == X.acc.mark && E.dec.mark == X.dec.mark;
+        sharedGrid_ = E.Valid() && X.Valid() && E.acc.mark == X.acc.mark && E.dec.mark == X.dec.mark;
     }
     Reset();
 }
@@ -230,6 +231,7 @@ void Synth::Process(float* out, int frames, int channels, const Params& p)
     const float layerGain[2] = { std::min(1.0f, 1 - bal), std::min(1.0f, 1 + bal) };
     const float panL[2] = { 0.5f * (1 + width), 0.5f * (1 - width) };
     const float target = std::min(kMaxRpmRatio, p.rpmRatio);
+    const bool lock = sharedGrid_ && p.layerLock;
     if (!primed_) { smRpm_ = target; smLoad_ = p.load; master_ = DbToGain(p.volumeDb); primed_ = true; }
 
     float buf[2][kChunk];
@@ -290,7 +292,7 @@ void Synth::Process(float* out, int frames, int channels, const Params& p)
                 S.nextAt += dlen;
             }
         };
-        if (lockLayers_)
+        if (lock)
         {
             // one schedule for both layers, on the engine layer even when only the exhaust plays (two instances,
             // one per layer, then pick the same grains); ducked when every playing layer is
@@ -317,7 +319,7 @@ void Synth::Process(float* out, int frames, int channels, const Params& p)
             // whole engine cycle long (150 ms at a V8's idle), so a grain started while the idle loop still covered
             // the sweep would hold the sweep near silence that long after the idle loop let go
             const float duck = Ly.idle.empty() ? 1.0f : gSweep;
-            if (!lockLayers_) Schedule(L, Ly, li, li, duck <= 1e-4f && L.duckGain <= 1e-4f);
+            if (!lock) Schedule(L, Ly, li, li, duck <= 1e-4f && L.duckGain <= 1e-4f);
             RenderGrains(L, t0, len, dst);
             {
                 float d = L.duckGain; const float dd = (duck - d) / len;

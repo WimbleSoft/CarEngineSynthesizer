@@ -104,6 +104,7 @@ The plugin uses the bank's copy of the engine pack. Instances that use the same 
 | Pitch | ±1200 cents | 0 | Pitch offset |
 | Grain Normalize | on/off | on | Level-normalise every grain |
 | Engine Data | `.ces` | | Engine pack |
+| Layer Lock | on/off | off | Engine and exhaust of one take (one grain grid) play the same grains, picked on the engine layer, so the two layers do not cancel each other. An engine event and an exhaust event (Balance -1 / +1) then stay locked only if they start on the same sample |
 
 ## Offline checks
 

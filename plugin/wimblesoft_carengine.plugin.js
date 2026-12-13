@@ -23,6 +23,7 @@ studio.plugins.registerPluginDescription("Wimblesoft CarEngine", {
                 items: [
                     { deckWidgetType: studio.ui.deckWidgetType.DataDrop, binding: "Engine Data", fileNameFilters: "*.ces" },
                     { deckWidgetType: studio.ui.deckWidgetType.Button, binding: "Grain Normalize" },
+                    { deckWidgetType: studio.ui.deckWidgetType.Button, binding: "Layer Lock" },
                 ],
             },
             {

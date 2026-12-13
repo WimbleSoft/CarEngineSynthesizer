@@ -19,6 +19,8 @@ enum
     P_BLEND_START, P_BLEND_END, P_PARTIAL, P_FULL_AT, P_OFFLOAD_DB, P_LOAD_MS, P_RPM_MS,
     P_CROSSFADE, P_WINDOW, P_RPM_RANGE_DB, P_IDLE_START, P_IDLE_WIDTH, P_IDLE_DB, P_PITCH,
     P_NORMALIZE, P_IDLE_RATIO, P_DATA,
+    // added after Engine Data, at the end, so saved events keep the indices of the parameters they already have
+    P_LAYER_LOCK,
     P_COUNT
 };
 
@@ -182,15 +184,17 @@ FMOD_RESULT F_CALL GetInt(FMOD_DSP_STATE* dsp, int index, int* v, char* str)
 
 FMOD_RESULT F_CALL SetBool(FMOD_DSP_STATE* dsp, int index, FMOD_BOOL v)
 {
-    if (index != P_NORMALIZE) return FMOD_ERR_INVALID_PARAM;
-    P(dsp).grainNormalize = v != 0;
+    if (index == P_NORMALIZE) P(dsp).grainNormalize = v != 0;
+    else if (index == P_LAYER_LOCK) P(dsp).layerLock = v != 0;
+    else return FMOD_ERR_INVALID_PARAM;
     return FMOD_OK;
 }
 
 FMOD_RESULT F_CALL GetBool(FMOD_DSP_STATE* dsp, int index, FMOD_BOOL* v, char* str)
 {
-    if (index != P_NORMALIZE) return FMOD_ERR_INVALID_PARAM;
-    *v = P(dsp).grainNormalize;
+    if (index == P_NORMALIZE) *v = P(dsp).grainNormalize;
+    else if (index == P_LAYER_LOCK) *v = P(dsp).layerLock;
+    else return FMOD_ERR_INVALID_PARAM;
     if (str) std::snprintf(str, FMOD_DSP_GETPARAM_VALUESTR_LENGTH, "%s", *v ? "On" : "Off");
     return FMOD_OK;
 }
@@ -266,9 +270,10 @@ extern "C" F_EXPORT FMOD_DSP_DESCRIPTION* F_CALL FMODGetDSPDescription()
     FMOD_DSP_DECLARE_PARAMDESC_BOOL(normalize, "Grain Normalize", "Level-normalise every grain (off: keep the recording's own level changes).", onOff, true);
     FMOD_DSP_DECLARE_PARAMDESC_FLOAT(idleRatio, "Idle Ratio", "RPM Ratio at idle (idle rpm / redline). It plays the recording's idle.", "", 0, 0.5f, 0.1f);
     FMOD_DSP_DECLARE_PARAMDESC_DATA(data, "Engine Data", "Engine pack (.ces) made with cespack.", FMOD_DSP_PARAMETER_DATA_TYPE_USER);
+    FMOD_DSP_DECLARE_PARAMDESC_BOOL(layerLock, "Layer Lock", "Engine and exhaust of one take (one grain grid) play the same grains, picked on the engine layer, so they do not cancel each other. Needs the engine and exhaust events to start together.", onOff, false);
 
     FMOD_DSP_PARAMETER_DESC* list[P_COUNT] = { &rpm, &load, &volume, &balance, &width, &blendStart, &blendEnd, &partial, &fullAt,
-        &offDb, &loadMs, &rpmMs, &xfade, &window, &rangeDb, &idleStart, &idleWidth, &idleDb, &pitch, &normalize, &idleRatio, &data };
+        &offDb, &loadMs, &rpmMs, &xfade, &window, &rangeDb, &idleStart, &idleWidth, &idleDb, &pitch, &normalize, &idleRatio, &data, &layerLock };
     for (int i = 0; i < P_COUNT; ++i) params[i] = list[i];
 
     desc.pluginsdkversion = FMOD_PLUGIN_SDK_VERSION;

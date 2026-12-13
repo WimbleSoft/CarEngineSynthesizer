@@ -36,6 +36,8 @@ struct Params
     float idleLevelDb = 0;
     float pitchCents = 0;
     bool grainNormalize = true;   // per-grain level normalisation (off: the recording's own level changes)
+    bool layerLock = false;       // engine and exhaust on one grain grid play the same grains (see Synth::SetPack); off:
+                                  // each layer picks its own, as before the lock existed
 };
 
 class Synth
@@ -84,7 +86,7 @@ private:
     int outRate_ = 48000;
     long long clock_ = 0;
     bool primed_ = false;
-    bool lockLayers_ = false; // engine and exhaust on one grain grid: one schedule for both (see SetPack)
+    bool sharedGrid_ = false; // engine and exhaust on one grain grid: Params::layerLock can schedule both at once (see SetPack)
     float smRpm_ = 0, smLoad_ = 0, master_ = 0;
     LayerState ls_[2];
 };
